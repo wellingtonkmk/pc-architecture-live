@@ -1,0 +1,2371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live PC Architecture — CPU, RAM, GPU &amp; I/O Visualizer</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .hw-card {
+      transition: transform 150ms ease, border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+    }
+    .hw-card:hover {
+      border-color: var(--primary);
+    }
+    .hw-card.is-selected {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 26%, transparent);
+    }
+    .hw-card.is-active-job {
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent), 0 0 16px color-mix(in srgb, var(--primary) 16%, transparent);
+    }
+    .hw-card.is-active-mem {
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--chart-2) 45%, transparent), 0 0 16px color-mix(in srgb, var(--chart-2) 16%, transparent);
+    }
+    .hw-card.is-active-draw {
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--chart-3) 45%, transparent), 0 0 16px color-mix(in srgb, var(--chart-3) 16%, transparent);
+    }
+    .hw-card.is-active-dma {
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 50%, transparent), 0 0 16px color-mix(in srgb, var(--success) 18%, transparent);
+    }
+    .hw-card.is-active-irq {
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 55%, transparent), 0 0 16px color-mix(in srgb, var(--warning) 22%, transparent);
+    }
+    .ram-cell, .shader-cell {
+      transition: background-color 160ms ease, transform 140ms ease, opacity 160ms ease;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .hw-card, .ram-cell, .shader-cell { transition: none; }
+    }
+    .bus-badge-job { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
+    .bus-badge-mem { background: color-mix(in srgb, var(--chart-2) 16%, transparent); color: var(--chart-2); }
+    .bus-badge-draw { background: color-mix(in srgb, var(--chart-3) 18%, transparent); color: var(--chart-3); }
+    .bus-badge-dma { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+    .bus-badge-irq { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+    .dot-job { background: var(--primary); }
+    .dot-mem { background: var(--chart-2); }
+    .dot-draw { background: var(--chart-3); }
+    .dot-dma { background: var(--success); }
+    .dot-irq { background: var(--warning); }
+    .flow-btn:active { transform: scale(0.97); }
+    /* Desktop motherboard grid layout */
+    .board-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 28px;
+      position: relative;
+      z-index: 2;
+    }
+    @media (min-width: 960px) {
+      .board-grid {
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        column-gap: 28px;
+        row-gap: 38px;
+        align-items: stretch;
+      }
+      .pos-scheduler { grid-column: 1 / 8; grid-row: 1; }
+      .pos-stats     { grid-column: 8 / 13; grid-row: 1; }
+      .pos-cpu       { grid-column: 1 / 8; grid-row: 2; }
+      .pos-ram       { grid-column: 8 / 13; grid-row: 2; }
+      .pos-bridge    { grid-column: 1 / 13; grid-row: 3; }
+      .pos-gpu       { grid-column: 1 / 6; grid-row: 4; }
+      .pos-io        { grid-column: 6 / 13; grid-row: 4; }
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
+  <div class="max-w-[1400px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- Header -->
+    <header class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-lg sm:text-xl font-semibold tracking-tight text-[var(--foreground)]">
+            Live PC Architecture Flow
+          </h1>
+          <span id="source-badge" class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] flex items-center gap-1.5" title="Models real OS scheduling, cache hierarchy, DDR5, PCIe, DMA, and IRQ behavior in real time.">
+            <span id="source-dot" class="w-1.5 h-1.5 rounded-full bg-[var(--muted-foreground)] hidden"></span>
+            <span id="source-text">Interactive Simulation</span>
+          </span>
+        </div>
+        <p class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1 max-w-2xl">
+          Watch how jobs enter your CPU, hit L3 cache or RAM, drive the graphics card over PCIe, and talk to I/O cards using DMA and interrupts.
+        </p>
+      </div>
+
+      <!-- Playback controls -->
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <button id="btn-source" class="hidden px-2.5 py-1.5 rounded-md font-medium border border-[var(--success)] bg-[var(--card)] text-[var(--success)] cursor-pointer" type="button" title="Switch between live Windows 11 telemetry and interactive simulation">
+          Source: Live PC
+        </button>
+        <button id="btn-play" class="px-3 py-1.5 rounded-md font-medium border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer flex items-center gap-1.5" type="button">
+          <span id="play-icon">❚❚</span>
+          <span id="play-label">Pause</span>
+        </button>
+        <button id="btn-step" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-40" type="button" title="Advance simulation one tick while paused">
+          Step
+        </button>
+        <label class="flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]">
+          <span>Speed</span>
+          <input id="speed-slider" type="range" min="0.3" max="2.4" step="0.1" value="1.0" class="w-16 sm:w-20 accent-[var(--primary)] cursor-pointer" />
+          <span id="speed-val" class="font-mono tabular-nums text-[var(--foreground)] w-8 text-right">1.0x</span>
+        </label>
+        <button id="btn-auto" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] cursor-pointer" type="button" title="Automatically launch realistic background jobs">
+          Auto: ON
+        </button>
+        <button id="btn-view" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] cursor-pointer" type="button" title="Toggle between plain-English flow labels and bus/protocol labels">
+          Mode: Guided
+        </button>
+        <button id="btn-reset" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer" type="button">
+          Reset
+        </button>
+      </div>
+    </header>
+
+    <!-- Workload launcher strip -->
+    <section aria-label="Trigger workloads" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2.5">
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+        <span class="text-xs font-medium text-[var(--muted-foreground)] shrink-0 mr-1">Trigger job:</span>
+        <button data-workload="game" class="flow-btn shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button">
+          <span class="w-2 h-2 rounded-full dot-draw"></span>Game Frame
+        </button>
+        <button data-workload="load" class="flow-btn shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button">
+          <span class="w-2 h-2 rounded-full dot-dma"></span>Load File (SSD)
+        </button>
+        <button data-workload="network" class="flow-btn shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button">
+          <span class="w-2 h-2 rounded-full dot-irq"></span>Net Packet
+        </button>
+        <button data-workload="save" class="flow-btn shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button">
+          <span class="w-2 h-2 rounded-full dot-mem"></span>Save File
+        </button>
+        <button data-workload="input" class="flow-btn shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button">
+          <span class="w-2 h-2 rounded-full dot-irq"></span>Key / Mouse
+        </button>
+        <button data-workload="compute" class="flow-btn shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button">
+          <span class="w-2 h-2 rounded-full dot-job"></span>Compile Task
+        </button>
+      </div>
+
+      <!-- Legend -->
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted-foreground)] shrink-0">
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-job"></span>JOB</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-mem"></span>MEM</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-draw"></span>GPU</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-dma"></span>DMA</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-irq"></span>IRQ</span>
+      </div>
+    </section>
+
+    <!-- Main workspace: Schematic Board + Side Inspector/Log -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+
+      <!-- Left/Main: Live Architecture Schematic Board -->
+      <div class="xl:col-span-9 min-w-0 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-5 overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
+          <span class="text-[var(--muted-foreground)]">
+            Click any hardware block to inspect how it works and highlight its buses.
+          </span>
+          <span id="bus-hint" class="font-mono text-[var(--muted-foreground)]">
+            Paths: DDR5 · PCIe x16 · DMA · IRQ
+          </span>
+        </div>
+
+        <!-- Stage with canvas overlay for buses + animated packets -->
+        <div id="board-stage" class="relative py-1">
+          <canvas id="bus-canvas" class="absolute inset-0 w-full h-full pointer-events-none" style="z-index: 1;"></canvas>
+
+          <div class="board-grid">
+
+            <!-- 1. OS Scheduler / Job Queue -->
+            <div id="node-scheduler" data-node="scheduler" class="hw-card pos-scheduler rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between min-w-0">
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--primary)]">OS</span>
+                  <h2 class="text-sm font-semibold truncate">OS Scheduler &amp; Job Queue</h2>
+                </div>
+                <span id="stat-queue" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">0 queued</span>
+              </div>
+              <p id="scheduler-desc" class="text-xs text-[var(--muted-foreground)] mb-2">
+                Decides which app thread or system call runs next on an open CPU core.
+              </p>
+              <div id="job-queue-list" class="flex flex-wrap gap-1.5 min-h-[28px] items-center">
+                <span class="text-xs text-[var(--muted-foreground)] italic">Idle — waiting for next job…</span>
+              </div>
+            </div>
+
+            <!-- Live Pipeline Summary / Active Jobs -->
+            <div id="node-pipeline" class="pos-stats rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 flex flex-col justify-between min-w-0">
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <h2 class="text-sm font-semibold">Live System Activity</h2>
+                <span id="stat-completed" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]">0 done</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 text-center mb-2.5">
+                <div class="rounded border border-[var(--border)] bg-[var(--card)] py-1.5 px-1">
+                  <div class="text-xs text-[var(--muted-foreground)]">CPU</div>
+                  <div id="kpi-cpu" class="text-sm font-mono font-semibold tabular-nums">0%</div>
+                </div>
+                <div class="rounded border border-[var(--border)] bg-[var(--card)] py-1.5 px-1">
+                  <div class="text-xs text-[var(--muted-foreground)]">RAM</div>
+                  <div id="kpi-ram" class="text-sm font-mono font-semibold tabular-nums">38%</div>
+                </div>
+                <div class="rounded border border-[var(--border)] bg-[var(--card)] py-1.5 px-1">
+                  <div class="text-xs text-[var(--muted-foreground)]">GPU</div>
+                  <div id="kpi-gpu" class="text-sm font-mono font-semibold tabular-nums">0%</div>
+                </div>
+              </div>
+              <div id="active-jobs-strip" class="space-y-1 text-xs min-h-[20px]">
+                <div class="text-[var(--muted-foreground)]">No multi-stage jobs in flight.</div>
+              </div>
+            </div>
+
+            <!-- 2. CPU Package -->
+            <div id="node-cpu" data-node="cpu" class="hw-card pos-cpu rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 cursor-pointer flex flex-col gap-3 min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--primary)]">CPU</span>
+                  <h2 id="cpu-title" class="text-sm font-semibold">Processor (4 Cores)</h2>
+                </div>
+                <div class="flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--muted-foreground)]">
+                  <span id="stat-ipc">IPC 0.0</span>
+                  <span>·</span>
+                  <span id="stat-irqs">0 IRQs</span>
+                </div>
+              </div>
+
+              <!-- 4 Cores -->
+              <div id="cpu-cores" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+
+              <!-- L1/L2/L3 Cache + Memory Controller strip -->
+              <div id="node-cache" data-node="cache" class="hw-card rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs cursor-pointer">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="font-mono font-semibold text-[var(--chart-2)]">L1/L2/L3 Cache</span>
+                  <span class="text-[var(--muted-foreground)] hidden sm:inline">Fast on-chip memory</span>
+                </div>
+                <div class="flex items-center gap-2 font-mono tabular-nums">
+                  <span id="cache-hit" class="text-[var(--success)]">0 hit</span>
+                  <span class="text-[var(--muted-foreground)]">/</span>
+                  <span id="cache-miss" class="text-[var(--warning)]">0 miss</span>
+                  <span id="cache-rate" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">—</span>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)] pt-0.5">
+                <span>Memory Controller (IMC) → DDR5</span>
+                <span class="font-mono">PCIe Root Complex ↓</span>
+              </div>
+            </div>
+
+            <!-- 3. RAM (System Memory) -->
+            <div id="node-ram" data-node="ram" class="hw-card pos-ram rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 cursor-pointer flex flex-col gap-2.5 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-2)]">RAM</span>
+                  <h2 class="text-sm font-semibold truncate">System Memory (DDR5)</h2>
+                </div>
+                <span id="stat-ram-gb" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">6.1 / 16 GB</span>
+              </div>
+
+              <div class="w-full h-1.5 rounded-full bg-[var(--card)] overflow-hidden border border-[var(--border)]">
+                <div id="ram-bar" class="h-full transition-all duration-200" style="width: 38%; background: var(--chart-2);"></div>
+              </div>
+
+              <!-- 24 memory page cells -->
+              <div id="ram-grid" class="grid grid-cols-6 gap-1.5"></div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)] mt-auto pt-1">
+                <span>Direct DMA target from I/O</span>
+                <span id="stat-ram-ops" class="font-mono tabular-nums">0 R / 0 W</span>
+              </div>
+            </div>
+
+            <!-- PCIe Root Complex / System Bus Bar -->
+            <div id="node-bridge" data-node="bridge" class="hw-card pos-bridge rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2 cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 font-medium">
+                <span class="w-2 h-2 rounded-full dot-job"></span>
+                <span>Motherboard System Bus &amp; PCIe Switch</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-3 font-mono text-[var(--muted-foreground)]">
+                <span id="bus-pcie16">PCIe x16 → GPU</span>
+                <span id="bus-pcie4">PCIe x4 → NVMe</span>
+                <span id="bus-dma">DMA ↔ RAM Bypass</span>
+                <span id="bus-irq">IRQ → CPU</span>
+              </div>
+            </div>
+
+            <!-- 4. Graphics Card (GPU) -->
+            <div id="node-gpu" data-node="gpu" class="hw-card pos-gpu rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 cursor-pointer flex flex-col gap-2.5 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-3)]">GPU</span>
+                  <h2 id="gpu-title" class="text-sm font-semibold truncate">Graphics Card (PCIe x16)</h2>
+                </div>
+                <span id="stat-fps" class="text-xs font-mono tabular-nums text-[var(--foreground)] shrink-0">0 frames</span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-stretch">
+                <!-- Shader Grid -->
+                <div class="sm:col-span-6 rounded-md border border-[var(--border)] bg-[var(--card)] p-2 flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-xs mb-1.5">
+                    <span class="text-[var(--muted-foreground)]">Shader Cores</span>
+                    <span id="stat-gpu-load" class="font-mono tabular-nums">0%</span>
+                  </div>
+                  <div id="shader-grid" class="grid grid-cols-6 gap-1"></div>
+                  <div class="flex items-center justify-between text-xs mt-2 text-[var(--muted-foreground)]">
+                    <span>VRAM</span>
+                    <span id="stat-vram" class="font-mono tabular-nums">2.4 / 8 GB</span>
+                  </div>
+                  <div class="w-full h-1.5 rounded-full bg-[var(--background)] overflow-hidden mt-1 border border-[var(--border)]">
+                    <div id="vram-bar" class="h-full transition-all duration-200" style="width: 30%; background: var(--chart-3);"></div>
+                  </div>
+                </div>
+
+                <!-- Mini Live Display Output -->
+                <div class="sm:col-span-6 rounded-md border border-[var(--border)] bg-[var(--card)] p-2 flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="text-[var(--muted-foreground)]">Display Out</span>
+                    <span id="display-status" class="font-mono text-[var(--muted-foreground)]">VSYNC</span>
+                  </div>
+                  <div class="w-full h-[88px] rounded border border-[var(--border)] overflow-hidden bg-[var(--background)]">
+                    <canvas id="gpu-display" class="w-full h-full block"></canvas>
+                  </div>
+                </div>
+              </div>
+              <div id="gpu-meta-strip" class="text-xs text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono">
+                <span>Receives draw calls from CPU + textures from RAM</span>
+              </div>
+            </div>
+
+            <!-- 5. I/O Expansion Cards -->
+            <div class="pos-io grid grid-cols-1 sm:grid-cols-3 gap-3 min-w-0">
+
+              <!-- NVMe SSD -->
+              <div id="node-nvme" data-node="nvme" class="hw-card rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between gap-2 min-w-0">
+                <div>
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--success)]">NVMe</span>
+                    <span id="state-nvme" class="text-xs font-mono text-[var(--muted-foreground)]">IDLE</span>
+                  </div>
+                  <h3 class="text-sm font-semibold">SSD Storage</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">PCIe x4 · DMA reads &amp; writes files straight to RAM.</p>
+                </div>
+                <div class="pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs font-mono tabular-nums">
+                  <span id="nvme-metric-label" class="text-[var(--muted-foreground)]">I/O ops</span>
+                  <span id="stat-nvme">0 ops</span>
+                </div>
+              </div>
+
+              <!-- Network Card (NIC) -->
+              <div id="node-nic" data-node="nic" class="hw-card rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between gap-2 min-w-0">
+                <div>
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-2)]">NIC</span>
+                    <span id="state-nic" class="text-xs font-mono text-[var(--muted-foreground)]">IDLE</span>
+                  </div>
+                  <h3 class="text-sm font-semibold">Network Card</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Buffers packets, DMAs to RAM, then fires an IRQ.</p>
+                </div>
+                <div class="pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs font-mono tabular-nums">
+                  <span id="nic-metric-label" class="text-[var(--muted-foreground)]">Packets</span>
+                  <span id="stat-nic">0 pkt</span>
+                </div>
+              </div>
+
+              <!-- USB / Audio / HID Controller -->
+              <div id="node-usb" data-node="usb" class="hw-card rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between gap-2 min-w-0">
+                <div>
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--warning)]">USB</span>
+                    <span id="state-usb" class="text-xs font-mono text-[var(--muted-foreground)]">READY</span>
+                  </div>
+                  <h3 class="text-sm font-semibold">USB &amp; Input I/O</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Mouse, keyboard &amp; audio send fast priority IRQs.</p>
+                </div>
+                <div class="pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs font-mono tabular-nums">
+                  <span id="usb-metric-label" class="text-[var(--muted-foreground)]">Events</span>
+                  <span id="stat-usb">0 evt</span>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Sidebar: Inspector + Live Event Trace -->
+      <aside class="xl:col-span-3 min-w-0 space-y-4">
+
+        <!-- Component Inspector -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 id="insp-title" class="text-sm font-semibold">How Your CPU Gets Jobs</h2>
+            <span id="insp-badge" class="text-xs font-mono px-1.5 py-0.5 rounded bus-badge-job">OS</span>
+          </div>
+          <p id="insp-summary" class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            Every job starts in one of three ways: an app asking the OS to run code, a system call requesting hardware work (like reading a file), or a hardware interrupt (IRQ) waking a core up immediately.
+          </p>
+          <ul id="insp-bullets" class="space-y-1.5 text-xs text-[var(--foreground)] pl-4 list-disc">
+            <li>Timer ticks let the OS switch cores rapidly between apps.</li>
+            <li>DMA lets SSD &amp; NIC copy big data to RAM without tying up the CPU.</li>
+            <li>Click any box in the diagram to inspect its exact role.</li>
+          </ul>
+          <div id="insp-metrics" class="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border)] text-xs">
+            <div class="rounded bg-[var(--background)] border border-[var(--border)] p-2">
+              <div class="text-[var(--muted-foreground)]">Bus Link</div>
+              <div id="insp-m1" class="font-mono font-medium mt-0.5">IRQ / Syscall</div>
+            </div>
+            <div class="rounded bg-[var(--background)] border border-[var(--border)] p-2">
+              <div class="text-[var(--muted-foreground)]">Typical Latency</div>
+              <div id="insp-m2" class="font-mono font-medium mt-0.5">1–10 µs</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Event Trace Log -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 flex flex-col">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <h2 class="text-sm font-semibold">Live Event Trace</h2>
+            <button id="btn-clear-log" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer" type="button">
+              Clear
+            </button>
+          </div>
+          <div id="trace-log" class="space-y-1.5 max-h-[340px] overflow-y-auto pr-1 text-xs">
+            <div class="text-[var(--muted-foreground)]">Starting hardware simulation…</div>
+          </div>
+        </div>
+
+      </aside>
+    </div>
+
+    <!-- Bottom concise concept strip -->
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3">
+        <div class="font-semibold mb-1 text-[var(--foreground)]">1. Why Cache Matters</div>
+        <p class="text-[var(--muted-foreground)]">CPU cores check tiny L1/L2/L3 caches first (~1–15 ns). Only a cache <span class="text-[var(--warning)] font-medium">miss</span> goes out over DDR5 to RAM (~60–100 ns).</p>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3">
+        <div class="font-semibold mb-1 text-[var(--foreground)]">2. What DMA Actually Does</div>
+        <p class="text-[var(--muted-foreground)]"><span class="text-[var(--success)] font-medium">Direct Memory Access</span> lets your SSD or Network Card pour bytes straight into RAM so the CPU can keep working on other apps.</p>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3">
+        <div class="font-semibold mb-1 text-[var(--foreground)]">3. How Hardware Gets Attention</div>
+        <p class="text-[var(--muted-foreground)]">I/O cards don’t wait to be polled every microsecond — they fire an <span class="text-[var(--warning)] font-medium">IRQ (Interrupt)</span> signal that tells a CPU core “data is ready!”</p>
+      </div>
+    </section>
+
+  </div>
+
+<script>
+(() => {
+  // ===== Theme Color Sync =====
+  function ensureStandaloneTheme() {
+    const hasHostTheme = !!getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+    if (hasHostTheme) return;
+    const isLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    if (isLight) document.documentElement.classList.add('light');
+    const tokens = isLight ? {
+      '--background': '#f8fafc',
+      '--content': '#f1f5f9',
+      '--card': '#ffffff',
+      '--border': '#cbd5e1',
+      '--foreground': '#0f172a',
+      '--muted-foreground': '#475569',
+      '--primary': '#2563eb',
+      '--primary-foreground': '#ffffff',
+      '--chart-2': '#0284c7',
+      '--chart-3': '#059669',
+      '--success': '#16a34a',
+      '--warning': '#d97706',
+      '--error': '#dc2626',
+    } : {
+      '--background': '#0b1120',
+      '--content': '#0f172a',
+      '--card': '#131c31',
+      '--border': '#25324d',
+      '--foreground': '#e2e8f0',
+      '--muted-foreground': '#94a3b8',
+      '--primary': '#3b82f6',
+      '--primary-foreground': '#f8fafc',
+      '--chart-2': '#38bdf8',
+      '--chart-3': '#10b981',
+      '--success': '#22c55e',
+      '--warning': '#f59e0b',
+      '--error': '#ef4444',
+    };
+    Object.entries(tokens).forEach(([k, v]) => document.documentElement.style.setProperty(k, v));
+  }
+  ensureStandaloneTheme();
+
+  let theme = {};
+  function readCssVar(name, fallback) {
+    const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return val || fallback;
+  }
+  function readTheme() {
+    const isLight = document.documentElement.classList.contains('light');
+    theme = {
+      isLight,
+      bg: readCssVar('--background', isLight ? '#f8fafc' : '#0b1120'),
+      card: readCssVar('--card', isLight ? '#ffffff' : '#131c31'),
+      border: readCssVar('--border', isLight ? '#cbd5e1' : '#25324d'),
+      fg: readCssVar('--foreground', isLight ? '#0f172a' : '#e2e8f0'),
+      muted: readCssVar('--muted-foreground', isLight ? '#475569' : '#94a3b8'),
+      job: readCssVar('--primary', '#3b82f6'),
+      mem: readCssVar('--chart-2', '#38bdf8'),
+      draw: readCssVar('--chart-3', '#10b981'),
+      dma: readCssVar('--success', '#22c55e'),
+      irq: readCssVar('--warning', '#f59e0b'),
+      err: readCssVar('--error', '#ef4444'),
+    };
+  }
+  readTheme();
+  window.addEventListener('themechange', () => {
+    readTheme();
+    drawBuses();
+    drawDisplay();
+  });
+
+  // ===== Component Inspector Copy =====
+  const INSPECTOR_INFO = {
+    scheduler: {
+      title: 'OS Scheduler & Job Queue',
+      badge: 'OS',
+      badgeClass: 'bus-badge-job',
+      summary: 'Your operating system manages every running program. It puts ready threads into a run queue and dispatches them to free CPU cores in tiny time slices.',
+      bullets: [
+        'Apps create jobs when you open programs, scroll, or compile code.',
+        'System calls (syscalls) ask the kernel to read files or send packets.',
+        'Hardware interrupts (IRQs) can preempt normal work so input feels instant.'
+      ],
+      m1: 'Dispatch → Cores',
+      m2: '1–10 µs'
+    },
+    cpu: {
+      title: 'CPU Processor (4 Cores)',
+      badge: 'CPU',
+      badgeClass: 'bus-badge-job',
+      summary: 'Each core runs an endless Fetch → Decode → Execute loop. Modern CPUs run multiple cores at once and hand off heavy graphics or I/O transfers to specialized chips.',
+      bullets: [
+        'Fetch grabs the next instruction from L1 cache (or RAM on a miss).',
+        'Decode figures out what math, memory read, or device command is needed.',
+        'Execute computes results, sends GPU draw calls, or tells NVMe to DMA.'
+      ],
+      m1: 'DDR5 + PCIe Root',
+      m2: '0.3–1 ns / cycle'
+    },
+    cache: {
+      title: 'L1 / L2 / L3 Cache Hierarchy',
+      badge: 'CACHE',
+      badgeClass: 'bus-badge-mem',
+      summary: 'Tiny ultra-fast SRAM sitting right on the CPU die. It keeps recently used instructions and data close so cores rarely wait on slower main RAM.',
+      bullets: [
+        'L1/L2 are private to each core; L3 is shared across all cores.',
+        'Cache HIT: data returns immediately inside the CPU package.',
+        'Cache MISS: the Memory Controller fetches a 64-byte line from RAM.'
+      ],
+      m1: 'On-die fabric',
+      m2: '1–15 ns (hit)'
+    },
+    ram: {
+      title: 'System Memory (DDR5 RAM)',
+      badge: 'RAM',
+      badgeClass: 'bus-badge-mem',
+      summary: 'Volatile workspace holding active apps, the OS kernel, file buffers, and textures waiting to move to the GPU. Much larger than cache, much faster than an SSD.',
+      bullets: [
+        'CPU reads/writes over dedicated DDR5 memory channels.',
+        'DMA buffers let NVMe SSD and NIC stream blocks straight into RAM.',
+        'Once RAM closes/powers off, all contents vanish unless saved to SSD.'
+      ],
+      m1: 'DDR5 Memory Bus',
+      m2: '60–100 ns'
+    },
+    bridge: {
+      title: 'PCIe Root Complex & Switch',
+      badge: 'BUS',
+      badgeClass: 'bus-badge-job',
+      summary: 'The high-speed traffic hub connecting the CPU and RAM to expansion cards using independent point-to-point PCIe lanes.',
+      bullets: [
+        'GPU typically gets a dedicated PCIe x16 link for massive bandwidth.',
+        'NVMe SSDs usually run on PCIe x4; NIC and USB share chipset lanes.',
+        'Supports Direct Memory Access (DMA) between cards and RAM.'
+      ],
+      m1: 'PCIe Gen4/Gen5',
+      m2: '0.5–2 µs hop'
+    },
+    gpu: {
+      title: 'Graphics Card (GPU)',
+      badge: 'GPU',
+      badgeClass: 'bus-badge-draw',
+      summary: 'A massively parallel chip with thousands of shader cores built for 3D frames, video decode, and AI math. It owns its own high-bandwidth VRAM.',
+      bullets: [
+        'CPU submits a command list ("draw calls") over PCIe x16.',
+        'Textures and meshes copy from RAM into VRAM before rendering.',
+        'Completed frames flip to your monitor at VSync and can signal the CPU.'
+      ],
+      m1: 'PCIe x16 + VRAM',
+      m2: '4–16 ms / frame'
+    },
+    nvme: {
+      title: 'NVMe SSD Storage Card',
+      badge: 'NVMe',
+      badgeClass: 'bus-badge-dma',
+      summary: 'Non-volatile flash storage attached directly over PCIe x4 lanes. Stores files, games, and your OS permanently across reboots.',
+      bullets: [
+        'CPU sends a lightweight read/write command descriptor.',
+        'SSD uses DMA to transfer whole 4–64 KB pages straight to/from RAM.',
+        'Fires an IRQ when finished so the CPU knows the buffer is ready.'
+      ],
+      m1: 'PCIe x4 (DMA)',
+      m2: '30–120 µs'
+    },
+    nic: {
+      title: 'Network Interface Card (NIC)',
+      badge: 'NIC',
+      badgeClass: 'bus-badge-mem',
+      summary: 'Handles Ethernet or Wi-Fi frames coming from the outside network so the CPU never has to manually watch individual bits on the wire.',
+      bullets: [
+        'Incoming packets land in the NIC ring buffer first.',
+        'NIC DMAs the packet into RAM, then raises an RX interrupt (IRQ).',
+        'A CPU core wakes up to parse TCP/HTTP and hand data to your app.'
+      ],
+      m1: 'PCIe x1 (DMA)',
+      m2: '5–50 µs'
+    },
+    usb: {
+      title: 'USB, Keyboard, Mouse & Audio',
+      badge: 'USB',
+      badgeClass: 'bus-badge-irq',
+      summary: 'Connects human input devices and peripherals. Data volume is small, so low latency matters most.',
+      bullets: [
+        'Every key press or mouse move generates a small HID event.',
+        'Fires a high-priority IRQ so the CPU can respond within milliseconds.',
+        'Triggers UI/cursor updates forwarded to the GPU display output.'
+      ],
+      m1: 'Chipset / IRQ Line',
+      m2: '100 µs–1 ms'
+    }
+  };
+
+  // ===== Bus Edge Topology (Logical Routes) =====
+  // Each route references card IDs and describes orthogonal waypoints via anchors.
+  const EDGES = [
+    { id: 'sched_cpu',  from: 'scheduler', to: 'cpu',    kind: 'job',  labelGuided: 'Dispatch', labelBus: 'Run Queue' },
+    { id: 'cpu_ram',    from: 'cpu',       to: 'ram',    kind: 'mem',  labelGuided: 'Read / Write', labelBus: 'DDR5 Bus' },
+    { id: 'cpu_bridge', from: 'cpu',       to: 'bridge', kind: 'job',  labelGuided: 'Commands', labelBus: 'PCIe Root' },
+    { id: 'ram_bridge', from: 'ram',       to: 'bridge', kind: 'dma',  labelGuided: 'DMA', labelBus: 'DMA Path', dashed: true },
+    { id: 'bridge_gpu', from: 'bridge',    to: 'gpu',    kind: 'draw', labelGuided: 'Draw + Tex', labelBus: 'PCIe x16' },
+    { id: 'bridge_nvme',from: 'bridge',    to: 'nvme',   kind: 'dma',  labelGuided: 'NVMe DMA', labelBus: 'PCIe x4' },
+    { id: 'bridge_nic', from: 'bridge',    to: 'nic',    kind: 'mem',  labelGuided: 'Net I/O', labelBus: 'PCIe x1' },
+    { id: 'bridge_usb', from: 'bridge',    to: 'usb',    kind: 'irq',  labelGuided: 'IRQ / HID', labelBus: 'IRQ Line', dashed: true },
+  ];
+
+  // ===== State =====
+  const state = {
+    playing: true,
+    autoTraffic: true,
+    busMode: false, // false = Guided, true = Bus protocols
+    speed: 1.0,
+    selectedNode: 'scheduler',
+    simTime: 0,
+    autoTimer: 1.1,
+    nextJobId: 101,
+    nextPacketId: 1,
+    completedCount: 0,
+    irqCount: 0,
+    cacheHits: 0,
+    cacheMisses: 0,
+    ramReads: 0,
+    ramWrites: 0,
+    framesRendered: 0,
+    nvmeOps: 0,
+    nicPkts: 0,
+    usbEvents: 0,
+    ramUsedPct: 38,
+    vramUsedPct: 30,
+    gpuLoad: 0,
+    gpuFlash: 0,
+    displayPulse: 0,
+    displayPhase: 0,
+    lastFrameTag: 'IDLE',
+    nodeGlow: {}, // nodeId -> { colorKind, ttl }
+    edgePulse: {}, // edgeId -> ttl
+    queue: [],     // waiting jobs at scheduler
+    jobs: [],      // active multi-stage jobs
+    packets: [],   // flying packets along edges
+    cores: [0, 1, 2, 3].map(id => ({
+      id,
+      stage: 'IDLE',
+      jobId: null,
+      label: '',
+      kind: 'job',
+      timer: 0,
+      busyHist: 0,
+    })),
+    ramCells: [],
+    shaderCells: new Array(18).fill(0),
+    deviceStates: { nvme: 'IDLE', nic: 'IDLE', usb: 'READY' },
+    deviceTimers: { nvme: 0, nic: 0, usb: 0 },
+    log: [],
+  };
+
+  // Seed RAM cells (24 slots)
+  const RAM_KINDS = [
+    ...new Array(5).fill('kernel'),
+    ...new Array(4).fill('app'),
+    ...new Array(3).fill('tex'),
+    ...new Array(12).fill('free'),
+  ];
+  state.ramCells = RAM_KINDS.map((role, i) => ({
+    idx: i,
+    role,
+    heat: 0,
+    heatKind: 'mem',
+  }));
+
+  // ===== DOM Refs =====
+  const elStage = document.getElementById('board-stage');
+  const busCanvas = document.getElementById('bus-canvas');
+  const busCtx = busCanvas.getContext('2d');
+  const gpuCanvas = document.getElementById('gpu-display');
+  const gpuCtx = gpuCanvas.getContext('2d');
+
+  const btnPlay = document.getElementById('btn-play');
+  const playIcon = document.getElementById('play-icon');
+  const playLabel = document.getElementById('play-label');
+  const btnStep = document.getElementById('btn-step');
+  const speedSlider = document.getElementById('speed-slider');
+  const speedVal = document.getElementById('speed-val');
+  const btnAuto = document.getElementById('btn-auto');
+  const btnView = document.getElementById('btn-view');
+  const btnReset = document.getElementById('btn-reset');
+  const btnClearLog = document.getElementById('btn-clear-log');
+
+  // Build CPU cores DOM
+  const cpuCoresEl = document.getElementById('cpu-cores');
+  const coreEls = state.cores.map(c => {
+    const div = document.createElement('div');
+    div.className = 'rounded-md border border-[var(--border)] bg-[var(--card)] p-2 flex flex-col gap-1 min-w-0';
+    div.innerHTML = `
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-mono font-semibold">C${c.id}</span>
+        <span data-role="stage" class="font-mono text-[var(--muted-foreground)]">IDLE</span>
+      </div>
+      <div data-role="job" class="text-xs truncate text-[var(--muted-foreground)]">—</div>
+      <div class="w-full h-1 rounded-full bg-[var(--background)] overflow-hidden">
+        <div data-role="bar" class="h-full" style="width: 0%; background: var(--primary);"></div>
+      </div>
+    `;
+    cpuCoresEl.appendChild(div);
+    return {
+      root: div,
+      stage: div.querySelector('[data-role="stage"]'),
+      job: div.querySelector('[data-role="job"]'),
+      bar: div.querySelector('[data-role="bar"]'),
+    };
+  });
+
+  // Build RAM grid DOM
+  const ramGridEl = document.getElementById('ram-grid');
+  const ramEls = state.ramCells.map(cell => {
+    const div = document.createElement('div');
+    div.className = 'ram-cell h-5 rounded border border-[var(--border)] text-xs flex items-center justify-center font-mono select-none';
+    div.title = `RAM Page 0x${cell.idx.toString(16).padStart(2, '0').toUpperCase()} (${cell.role})`;
+    ramGridEl.appendChild(div);
+    return div;
+  });
+
+  // Build Shader grid DOM
+  const shaderGridEl = document.getElementById('shader-grid');
+  const shaderEls = state.shaderCells.map(() => {
+    const div = document.createElement('div');
+    div.className = 'shader-cell h-3.5 rounded-sm border border-[var(--border)] bg-[var(--background)]';
+    shaderGridEl.appendChild(div);
+    return div;
+  });
+
+  // ===== Helpers =====
+  function colorForKind(kind) {
+    if (kind === 'mem') return theme.mem;
+    if (kind === 'draw') return theme.draw;
+    if (kind === 'dma') return theme.dma;
+    if (kind === 'irq') return theme.irq;
+    return theme.job;
+  }
+
+  function badgeClassForKind(kind) {
+    if (kind === 'mem') return 'bus-badge-mem';
+    if (kind === 'draw') return 'bus-badge-draw';
+    if (kind === 'dma') return 'bus-badge-dma';
+    if (kind === 'irq') return 'bus-badge-irq';
+    return 'bus-badge-job';
+  }
+
+  function tagForKind(kind) {
+    if (kind === 'mem') return 'MEM';
+    if (kind === 'draw') return 'GPU';
+    if (kind === 'dma') return 'DMA';
+    if (kind === 'irq') return 'IRQ';
+    return 'JOB';
+  }
+
+  function formatTime(t) {
+    const s = Math.floor(t) % 60;
+    const m = Math.floor(t / 60) % 60;
+    const ds = Math.floor((t % 1) * 10);
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${ds}`;
+  }
+
+  function pushLog(kind, path, msg) {
+    state.log.unshift({
+      ts: formatTime(state.simTime),
+      kind,
+      path,
+      msg,
+    });
+    if (state.log.length > 36) state.log.pop();
+    renderLog();
+  }
+
+  function glowNode(nodeId, kind, ttl = 0.65) {
+    state.nodeGlow[nodeId] = { kind, ttl };
+  }
+
+  function heatRam(role, kind, count = 2) {
+    let candidates = state.ramCells.filter(c => c.role === role);
+    if (!candidates.length) candidates = state.ramCells;
+    for (let i = 0; i < count; i++) {
+      const c = candidates[Math.floor(Math.random() * candidates.length)];
+      c.heat = 1.0;
+      c.heatKind = kind;
+    }
+    if (kind === 'dma' || role === 'dma') {
+      const freeSlot = state.ramCells.find(c => c.role === 'free');
+      if (freeSlot && Math.random() < 0.45) {
+        freeSlot.role = role === 'tex' ? 'tex' : 'dma';
+        freeSlot.heat = 1.0;
+        freeSlot.heatKind = kind;
+      }
+    }
+  }
+
+  function findFreeCore(preferHighPriority = false) {
+    let free = state.cores.find(c => c.stage === 'IDLE');
+    if (free) return free;
+    if (preferHighPriority) {
+      // High-priority IRQ briefly preempts core 0
+      return state.cores[0];
+    }
+    return null;
+  }
+
+  function spawnPacket({ edgeId, dir = 1, kind = 'job', label = '', speed = 1.15, onArrive }) {
+    if (state.packets.length > 42) state.packets.shift();
+    state.edgePulse[edgeId] = 0.9;
+    state.packets.push({
+      id: state.nextPacketId++,
+      edgeId,
+      dir,
+      t: 0,
+      kind,
+      label,
+      speed,
+      onArrive,
+    });
+  }
+
+  // Send packet along a sequence of edge hops [{edgeId, dir}]
+  function sendChain(hops, opts) {
+    if (!hops.length) {
+      if (opts.onArrive) opts.onArrive();
+      return;
+    }
+    const [head, ...rest] = hops;
+    spawnPacket({
+      edgeId: head.edgeId,
+      dir: head.dir,
+      kind: opts.kind,
+      label: rest.length === 0 ? opts.label : (opts.midLabel || opts.label),
+      speed: opts.speed || 1.35,
+      onArrive: () => {
+        if (rest.length === 0) {
+          if (opts.onArrive) opts.onArrive();
+        } else {
+          sendChain(rest, opts);
+        }
+      },
+    });
+  }
+
+  function updateJobProgress(job, stepText) {
+    job.stepText = stepText;
+    job.stageIdx = Math.min(job.totalStages, job.stageIdx + 1);
+  }
+
+  function finishJob(job) {
+    state.completedCount++;
+    state.jobs = state.jobs.filter(j => j.id !== job.id);
+    if (job.coreId !== null && state.cores[job.coreId]?.jobId === job.id) {
+      state.cores[job.coreId].stage = 'IDLE';
+      state.cores[job.coreId].jobId = null;
+      state.cores[job.coreId].label = '';
+      state.cores[job.coreId].timer = 0;
+    }
+  }
+
+  // ===== Real Multi-Stage Hardware Workloads =====
+  function launchWorkload(type) {
+    const id = state.nextJobId++;
+    if (type === 'game') {
+      const job = { id, type, name: `Game Frame #${id}`, kind: 'draw', coreId: null, stageIdx: 0, totalStages: 5, stepText: 'Queued in OS' };
+      state.jobs.push(job);
+      state.queue.push(job);
+      glowNode('scheduler', 'draw', 0.6);
+      pushLog('job', 'OS', `${job.name} added to run queue`);
+      return;
+    }
+    if (type === 'load') {
+      const job = { id, type, name: `Read File #${id}`, kind: 'dma', coreId: null, stageIdx: 0, totalStages: 5, stepText: 'Queued syscall' };
+      state.jobs.push(job);
+      state.queue.push(job);
+      glowNode('scheduler', 'dma', 0.6);
+      pushLog('job', 'App → OS', `syscall read() queued (${job.name})`);
+      return;
+    }
+    if (type === 'save') {
+      const job = { id, type, name: `Save File #${id}`, kind: 'mem', coreId: null, stageIdx: 0, totalStages: 5, stepText: 'Queued fsync' };
+      state.jobs.push(job);
+      state.queue.push(job);
+      glowNode('scheduler', 'mem', 0.6);
+      pushLog('job', 'App → OS', `fsync() queued (${job.name})`);
+      return;
+    }
+    if (type === 'compute') {
+      const job = { id, type, name: `Compile #${id}`, kind: 'job', coreId: null, stageIdx: 0, totalStages: 4, stepText: 'Queued thread' };
+      state.jobs.push(job);
+      state.queue.push(job);
+      glowNode('scheduler', 'job', 0.6);
+      pushLog('job', 'OS', `${job.name} thread ready for CPU`);
+      return;
+    }
+    if (type === 'network') {
+      // Real hardware path: NIC receives packet FIRST -> DMA to RAM -> IRQ wakes CPU!
+      const job = { id, type, name: `Net Packet #${id}`, kind: 'irq', coreId: null, stageIdx: 1, totalStages: 4, stepText: 'NIC RX Buffer' };
+      state.jobs.push(job);
+      state.nicPkts++;
+      state.deviceStates.nic = 'RX DMA';
+      state.deviceTimers.nic = 1.1;
+      glowNode('nic', 'mem', 0.8);
+      pushLog('mem', 'NIC', `Packet #${id} arrived at network card`);
+      sendChain(
+        [{ edgeId: 'bridge_nic', dir: -1 }, { edgeId: 'ram_bridge', dir: -1 }],
+        {
+          kind: 'dma',
+          label: 'DMA RX',
+          speed: 1.5,
+          onArrive: () => {
+            state.ramWrites++;
+            heatRam('dma', 'dma', 2);
+            glowNode('ram', 'dma', 0.65);
+            updateJobProgress(job, 'IRQ to CPU');
+            pushLog('dma', 'NIC → RAM', `DMA copied packet #${id} into RAM ring buffer`);
+            sendChain(
+              [{ edgeId: 'bridge_nic', dir: -1 }, { edgeId: 'cpu_bridge', dir: -1 }],
+              {
+                kind: 'irq',
+                label: 'RX IRQ',
+                speed: 1.85,
+                onArrive: () => {
+                  state.irqCount++;
+                  glowNode('cpu', 'irq', 0.75);
+                  const core = findFreeCore(true);
+                  job.coreId = core.id;
+                  core.stage = 'EXEC';
+                  core.jobId = job.id;
+                  core.label = `NET #${id}`;
+                  core.kind = 'irq';
+                  core.timer = 0.85;
+                  updateJobProgress(job, `Core ${core.id} parsing`);
+                  pushLog('irq', `NIC → C${core.id}`, `IRQ woke Core ${core.id} to parse packet #${id}`);
+                  sendChain(
+                    [{ edgeId: 'cpu_ram', dir: 1 }, { edgeId: 'cpu_ram', dir: -1 }],
+                    {
+                      kind: 'mem',
+                      label: 'TCP',
+                      speed: 1.9,
+                      onArrive: () => {
+                        state.ramReads++;
+                        heatRam('app', 'mem', 1);
+                        pushLog('mem', `C${core.id} ↔ RAM`, `Parsed packet #${id} payload`);
+                        finishJob(job);
+                      }
+                    }
+                  );
+                }
+              }
+            );
+          }
+        }
+      );
+      return;
+    }
+    if (type === 'input') {
+      // Real hardware path: USB fires priority IRQ straight to CPU -> tiny GPU cursor update
+      const job = { id, type, name: `Key/Mouse #${id}`, kind: 'irq', coreId: null, stageIdx: 1, totalStages: 3, stepText: 'HID IRQ' };
+      state.jobs.push(job);
+      state.usbEvents++;
+      state.deviceStates.usb = 'IRQ!';
+      state.deviceTimers.usb = 0.8;
+      glowNode('usb', 'irq', 0.8);
+      pushLog('irq', 'USB', `Input event #${id} raised high-priority IRQ`);
+      sendChain(
+        [{ edgeId: 'bridge_usb', dir: -1 }, { edgeId: 'cpu_bridge', dir: -1 }],
+        {
+          kind: 'irq',
+          label: 'IRQ!',
+          speed: 2.1,
+          onArrive: () => {
+            state.irqCount++;
+            const core = findFreeCore(true);
+            job.coreId = core.id;
+            core.stage = 'EXEC';
+            core.jobId = job.id;
+            core.label = `HID #${id}`;
+            core.kind = 'irq';
+            core.timer = 0.55;
+            glowNode('cpu', 'irq', 0.7);
+            updateJobProgress(job, `C${core.id} → GPU UI`);
+            pushLog('irq', `USB → C${core.id}`, `Core ${core.id} handled input immediately`);
+            sendChain(
+              [{ edgeId: 'cpu_bridge', dir: 1 }, { edgeId: 'bridge_gpu', dir: 1 }],
+              {
+                kind: 'draw',
+                label: 'UI UPD',
+                speed: 1.9,
+                onArrive: () => {
+                  state.displayPulse = 1.0;
+                  state.gpuLoad = Math.min(100, state.gpuLoad + 14);
+                  glowNode('gpu', 'draw', 0.55);
+                  pushLog('draw', `C${core.id} → GPU`, `Updated cursor / UI frame (#${id})`);
+                  finishJob(job);
+                }
+              }
+            );
+          }
+        }
+      );
+    }
+  }
+
+  function dispatchFromScheduler(job, core) {
+    core.stage = 'FETCH';
+    core.jobId = job.id;
+    core.label = job.type.toUpperCase() + ` #${job.id}`;
+    core.kind = job.kind;
+    core.timer = 0.9;
+    job.coreId = core.id;
+    updateJobProgress(job, `Dispatch → C${core.id}`);
+    glowNode('scheduler', job.kind, 0.5);
+
+    spawnPacket({
+      edgeId: 'sched_cpu',
+      dir: 1,
+      kind: 'job',
+      label: `PID ${job.id}`,
+      speed: 1.65,
+      onArrive: () => {
+        glowNode('cpu', job.kind, 0.65);
+        core.stage = 'DECODE';
+        core.timer = 0.95;
+
+        if (job.type === 'compute') {
+          runComputeFlow(job, core);
+        } else if (job.type === 'game') {
+          runGameFlow(job, core);
+        } else if (job.type === 'load') {
+          runLoadFlow(job, core);
+        } else if (job.type === 'save') {
+          runSaveFlow(job, core);
+        }
+      }
+    });
+  }
+
+  function runComputeFlow(job, core) {
+    updateJobProgress(job, `C${core.id} checking L3`);
+    // Demonstrate cache hit vs miss!
+    const isHit = Math.random() < 0.62;
+    if (isHit) {
+      state.cacheHits++;
+      glowNode('cache', 'mem', 0.6);
+      core.stage = 'EXEC';
+      core.timer = 0.7;
+      pushLog('mem', `C${core.id} → L3`, `Cache HIT for ${job.name} (fast!)`);
+      setTimeoutOrTick(() => finishJob(job), 0.55);
+    } else {
+      state.cacheMisses++;
+      glowNode('cache', 'irq', 0.6);
+      pushLog('mem', `C${core.id} → RAM`, `L3 Cache MISS — fetching ${job.name} from DDR5`);
+      sendChain(
+        [{ edgeId: 'cpu_ram', dir: 1 }, { edgeId: 'cpu_ram', dir: -1 }],
+        {
+          kind: 'mem',
+          label: 'MISS',
+          speed: 1.4,
+          onArrive: () => {
+            state.ramReads++;
+            heatRam('app', 'mem', 2);
+            glowNode('ram', 'mem', 0.55);
+            core.stage = 'EXEC';
+            core.timer = 0.6;
+            updateJobProgress(job, `C${core.id} executing`);
+            setTimeoutOrTick(() => finishJob(job), 0.45);
+          }
+        }
+      );
+    }
+  }
+
+  function runGameFlow(job, core) {
+    updateJobProgress(job, `C${core.id} physics`);
+    core.stage = 'EXEC';
+    core.timer = 1.4;
+    state.cacheHits++;
+    state.ramReads++;
+    heatRam('app', 'mem', 1);
+    pushLog('job', `C${core.id}`, `Simulating physics & draw list for ${job.name}`);
+
+    // CPU -> GPU draw calls
+    sendChain(
+      [{ edgeId: 'cpu_bridge', dir: 1 }, { edgeId: 'bridge_gpu', dir: 1 }],
+      {
+        kind: 'draw',
+        label: 'DRAW',
+        speed: 1.35,
+        onArrive: () => {
+          updateJobProgress(job, 'RAM → VRAM');
+          glowNode('gpu', 'draw', 0.7);
+          // Textures stream from RAM -> GPU VRAM over PCIe x16
+          sendChain(
+            [{ edgeId: 'ram_bridge', dir: 1 }, { edgeId: 'bridge_gpu', dir: 1 }],
+            {
+              kind: 'dma',
+              label: 'TEX',
+              speed: 1.45,
+              onArrive: () => {
+                heatRam('tex', 'draw', 2);
+                state.vramUsedPct = Math.min(92, Math.max(26, state.vramUsedPct + (Math.random() * 8 - 2)));
+                state.gpuLoad = Math.min(100, state.gpuLoad + 42);
+                state.gpuFlash = 1.0;
+                state.framesRendered++;
+                state.displayPulse = 1.0;
+                state.lastFrameTag = `F${state.framesRendered}`;
+                updateJobProgress(job, 'GPU shading');
+                pushLog('draw', 'GPU', `Rendered frame #${state.framesRendered} to display`);
+
+                // VSync completion IRQ back to CPU
+                sendChain(
+                  [{ edgeId: 'bridge_gpu', dir: -1 }, { edgeId: 'cpu_bridge', dir: -1 }],
+                  {
+                    kind: 'irq',
+                    label: 'VSYNC',
+                    speed: 1.75,
+                    onArrive: () => {
+                      state.irqCount++;
+                      finishJob(job);
+                    }
+                  }
+                );
+              }
+            }
+          );
+        }
+      }
+    );
+  }
+
+  function runLoadFlow(job, core) {
+    updateJobProgress(job, 'Cmd → NVMe');
+    core.stage = 'WAIT';
+    core.timer = 1.6;
+    pushLog('job', `C${core.id} → NVMe`, `Sent read descriptor for ${job.name}`);
+
+    sendChain(
+      [{ edgeId: 'cpu_bridge', dir: 1 }, { edgeId: 'bridge_nvme', dir: 1 }],
+      {
+        kind: 'job',
+        label: 'READ',
+        speed: 1.5,
+        onArrive: () => {
+          state.nvmeOps++;
+          state.deviceStates.nvme = 'DMA RD';
+          state.deviceTimers.nvme = 1.25;
+          glowNode('nvme', 'dma', 0.8);
+          updateJobProgress(job, 'NVMe DMA → RAM');
+          // Direct Memory Access bypasses CPU straight to RAM!
+          sendChain(
+            [{ edgeId: 'bridge_nvme', dir: -1 }, { edgeId: 'ram_bridge', dir: -1 }],
+            {
+              kind: 'dma',
+              label: '64KB',
+              speed: 1.25,
+              onArrive: () => {
+                state.ramWrites += 2;
+                heatRam('dma', 'dma', 3);
+                glowNode('ram', 'dma', 0.75);
+                updateJobProgress(job, 'NVMe IRQ → CPU');
+                pushLog('dma', 'NVMe → RAM', `DMA copied 64KB straight to RAM (CPU stayed free!)`);
+
+                sendChain(
+                  [{ edgeId: 'bridge_nvme', dir: -1 }, { edgeId: 'cpu_bridge', dir: -1 }],
+                  {
+                    kind: 'irq',
+                    label: 'DONE',
+                    speed: 1.85,
+                    onArrive: () => {
+                      state.irqCount++;
+                      core.stage = 'EXEC';
+                      core.timer = 0.45;
+                      glowNode('cpu', 'irq', 0.65);
+                      pushLog('irq', `NVMe → C${core.id}`, `IRQ notified Core ${core.id}: file ready in RAM`);
+                      setTimeoutOrTick(() => finishJob(job), 0.35);
+                    }
+                  }
+                );
+              }
+            }
+          );
+        }
+      }
+    );
+  }
+
+  function runSaveFlow(job, core) {
+    updateJobProgress(job, 'Dirty → RAM');
+    core.stage = 'EXEC';
+    core.timer = 1.0;
+    pushLog('mem', `C${core.id} → RAM`, `Flushing modified pages for ${job.name}`);
+
+    spawnPacket({
+      edgeId: 'cpu_ram',
+      dir: 1,
+      kind: 'mem',
+      label: 'DIRTY',
+      speed: 1.6,
+      onArrive: () => {
+        state.ramWrites++;
+        heatRam('app', 'mem', 2);
+        glowNode('ram', 'mem', 0.6);
+        updateJobProgress(job, 'Cmd → NVMe');
+        sendChain(
+          [{ edgeId: 'cpu_bridge', dir: 1 }, { edgeId: 'bridge_nvme', dir: 1 }],
+          {
+            kind: 'job',
+            label: 'WRITE',
+            speed: 1.5,
+            onArrive: () => {
+              state.nvmeOps++;
+              state.deviceStates.nvme = 'DMA WR';
+              state.deviceTimers.nvme = 1.2;
+              glowNode('nvme', 'dma', 0.75);
+              updateJobProgress(job, 'RAM DMA → NVMe');
+              sendChain(
+                [{ edgeId: 'ram_bridge', dir: 1 }, { edgeId: 'bridge_nvme', dir: 1 }],
+                {
+                  kind: 'dma',
+                  label: '32KB',
+                  speed: 1.3,
+                  onArrive: () => {
+                    pushLog('dma', 'RAM → NVMe', `Saved 32KB via DMA write (${job.name})`);
+                    sendChain(
+                      [{ edgeId: 'bridge_nvme', dir: -1 }, { edgeId: 'cpu_bridge', dir: -1 }],
+                      {
+                        kind: 'irq',
+                        label: 'ACK',
+                        speed: 1.9,
+                        onArrive: () => {
+                          state.irqCount++;
+                          pushLog('irq', `NVMe → C${core.id}`, `Write ACK received for ${job.name}`);
+                          finishJob(job);
+                        }
+                      }
+                    );
+                  }
+                }
+              );
+            }
+          }
+        );
+      }
+    });
+  }
+
+  // Sim-time delayed callbacks so pause/step/speed work accurately
+  const timers = [];
+  function setTimeoutOrTick(fn, delaySec) {
+    timers.push({ left: delaySec, fn });
+  }
+
+  // ===== Simulation Tick =====
+  function stepSim(dt) {
+    state.simTime += dt;
+
+    // Delayed callbacks
+    for (let i = timers.length - 1; i >= 0; i--) {
+      timers[i].left -= dt;
+      if (timers[i].left <= 0) {
+        const fn = timers[i].fn;
+        timers.splice(i, 1);
+        fn();
+      }
+    }
+
+    // Auto background realistic traffic (simulation only)
+    if (!state.liveMode && state.autoTraffic) {
+      state.autoTimer -= dt;
+      if (state.autoTimer <= 0 && state.packets.length < 18 && state.jobs.length < 7) {
+        const pool = ['game', 'load', 'network', 'compute', 'save', 'input'];
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        launchWorkload(pick);
+        state.autoTimer = 1.65 + Math.random() * 1.45;
+      }
+    }
+
+    // Scheduler dispatches queued jobs to free cores
+    if (!state.liveMode && state.queue.length > 0) {
+      const freeCore = findFreeCore(false);
+      if (freeCore) {
+        const nextJob = state.queue.shift();
+        dispatchFromScheduler(nextJob, freeCore);
+      }
+    }
+
+    // Update flying packets
+    for (let i = state.packets.length - 1; i >= 0; i--) {
+      const p = state.packets[i];
+      state.edgePulse[p.edgeId] = Math.max(state.edgePulse[p.edgeId] || 0, 0.7);
+      p.t += dt * p.speed;
+      if (p.t >= 1) {
+        state.packets.splice(i, 1);
+        if (p.onArrive) p.onArrive();
+      }
+    }
+
+    // Decay glows and edge pulses
+    for (const k of Object.keys(state.nodeGlow)) {
+      state.nodeGlow[k].ttl -= dt;
+      if (state.nodeGlow[k].ttl <= 0) delete state.nodeGlow[k];
+    }
+    for (const k of Object.keys(state.edgePulse)) {
+      state.edgePulse[k] -= dt * 1.6;
+      if (state.edgePulse[k] <= 0) delete state.edgePulse[k];
+    }
+
+    // Core visual activity
+    if (!state.liveMode) {
+      state.cores.forEach(c => {
+        if (c.stage !== 'IDLE') {
+          c.busyHist = Math.min(1, c.busyHist + dt * 2.5);
+          c.timer = Math.max(0, c.timer - dt);
+        } else {
+          c.busyHist = Math.max(0, c.busyHist - dt * 1.4);
+        }
+      });
+    }
+
+    // Device state decay
+    ['nvme', 'nic', 'usb'].forEach(dev => {
+      if (state.deviceTimers[dev] > 0) {
+        state.deviceTimers[dev] -= dt;
+        if (state.deviceTimers[dev] <= 0 && !state.liveMode) {
+          state.deviceStates[dev] = dev === 'usb' ? 'READY' : 'IDLE';
+        }
+      }
+    });
+
+    // RAM heat & gentle dynamic occupancy
+    let activePages = 0;
+    state.ramCells.forEach(c => {
+      if (c.role !== 'free') activePages++;
+      if (c.heat > 0) c.heat = Math.max(0, c.heat - dt * 1.25);
+    });
+    if (!state.liveMode) {
+      // Occasionally recycle dma pages so RAM never permanently fills
+      if (activePages > 19) {
+        const idx = state.ramCells.findIndex(c => c.role === 'dma');
+        if (idx >= 0) state.ramCells[idx].role = 'free';
+      }
+      state.ramUsedPct = Math.round((activePages / state.ramCells.length) * 100);
+      state.gpuLoad = Math.max(0, state.gpuLoad - dt * 26);
+    }
+
+    // GPU shader animation
+    state.gpuFlash = Math.max(0, state.gpuFlash - dt * 1.8);
+    state.displayPulse = Math.max(0, state.displayPulse - dt * 2.2);
+    state.displayPhase += dt * (0.45 + (state.gpuLoad / 100) * 2.1);
+
+    for (let i = 0; i < state.shaderCells.length; i++) {
+      const thresh = state.liveMode ? (state.gpuLoad / 100) : (state.gpuFlash > 0.25 ? 0.65 : 0);
+      if (thresh > 0.06 && Math.random() < dt * (6 + thresh * 16)) {
+        state.shaderCells[i] = Math.min(1, 0.3 + thresh * 0.7 * Math.random() + 0.25);
+      } else {
+        state.shaderCells[i] = Math.max(0, state.shaderCells[i] - dt * 1.8);
+      }
+    }
+  }
+
+  // ===== Bus Geometry & Canvas Rendering =====
+  function getRectRel(el, stageRect) {
+    const r = el.getBoundingClientRect();
+    return {
+      x: r.left - stageRect.left,
+      y: r.top - stageRect.top,
+      w: r.width,
+      h: r.height,
+      cx: r.left - stageRect.left + r.width / 2,
+      cy: r.top - stageRect.top + r.height / 2,
+      left: r.left - stageRect.left,
+      right: r.right - stageRect.left,
+      top: r.top - stageRect.top,
+      bottom: r.bottom - stageRect.top,
+    };
+  }
+
+  function computeEdgePath(edge) {
+    const stageRect = elStage.getBoundingClientRect();
+    const aEl = document.getElementById(`node-${edge.from}`);
+    const bEl = document.getElementById(`node-${edge.to}`);
+    if (!aEl || !bEl) return null;
+    const a = getRectRel(aEl, stageRect);
+    const b = getRectRel(bEl, stageRect);
+    const wide = window.innerWidth >= 960;
+
+    if (edge.id === 'sched_cpu') {
+      return [{ x: a.cx, y: a.bottom }, { x: b.cx, y: b.top }];
+    }
+    if (edge.id === 'cpu_ram') {
+      if (wide) {
+        return [{ x: a.right, y: a.cy }, { x: b.left, y: b.cy }];
+      }
+      return [{ x: a.cx, y: a.bottom }, { x: b.cx, y: b.top }];
+    }
+    if (edge.id === 'cpu_bridge') {
+      const x = wide ? a.cx : a.cx - 18;
+      return [{ x, y: a.bottom }, { x, y: b.top }];
+    }
+    if (edge.id === 'ram_bridge') {
+      const x = wide ? a.cx : a.cx + 18;
+      return [{ x, y: a.bottom }, { x, y: b.top }];
+    }
+    if (edge.id === 'bridge_gpu') {
+      const x = wide ? b.cx : b.cx;
+      return [{ x: wide ? x : a.cx, y: a.bottom }, { x, y: b.top }];
+    }
+    if (edge.id === 'bridge_nvme' || edge.id === 'bridge_nic' || edge.id === 'bridge_usb') {
+      if (wide) {
+        return [{ x: b.cx, y: a.bottom }, { x: b.cx, y: b.top }];
+      }
+      return [{ x: a.cx, y: a.bottom }, { x: a.cx, y: (a.bottom + b.top) / 2 }, { x: b.cx, y: (a.bottom + b.top) / 2 }, { x: b.cx, y: b.top }];
+    }
+    return [{ x: a.cx, y: a.cy }, { x: b.cx, y: b.cy }];
+  }
+
+  function pointAlong(pts, frac) {
+    let total = 0;
+    const lens = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const d = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+      lens.push(d);
+      total += d;
+    }
+    let target = Math.max(0, Math.min(1, frac)) * total;
+    for (let i = 0; i < lens.length; i++) {
+      if (target <= lens[i] || i === lens.length - 1) {
+        const u = lens[i] === 0 ? 0 : target / lens[i];
+        return {
+          x: pts[i].x + (pts[i + 1].x - pts[i].x) * u,
+          y: pts[i].y + (pts[i + 1].y - pts[i].y) * u,
+        };
+      }
+      target -= lens[i];
+    }
+    return pts[0];
+  }
+
+  function drawBuses() {
+    const rect = elStage.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.floor(rect.width));
+    const h = Math.max(1, Math.floor(rect.height));
+    if (busCanvas.width !== w * dpr || busCanvas.height !== h * dpr) {
+      busCanvas.width = w * dpr;
+      busCanvas.height = h * dpr;
+    }
+    busCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    busCtx.clearRect(0, 0, w, h);
+
+    const pathCache = {};
+
+    // Draw base PCB trace lines
+    EDGES.forEach(edge => {
+      const pts = computeEdgePath(edge);
+      if (!pts) return;
+      pathCache[edge.id] = pts;
+      const pulse = state.edgePulse[edge.id] || 0;
+      const isSelected = edge.from === state.selectedNode || edge.to === state.selectedNode ||
+        (state.selectedNode === 'cache' && (edge.id === 'cpu_ram' || edge.id === 'sched_cpu'));
+      const c = colorForKind(edge.kind);
+
+      busCtx.save();
+      busCtx.beginPath();
+      busCtx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) busCtx.lineTo(pts[i].x, pts[i].y);
+      if (edge.dashed) busCtx.setLineDash([4, 4]);
+      busCtx.lineWidth = pulse > 0.1 || isSelected ? 2.5 : 1.75;
+      busCtx.strokeStyle = isSelected || pulse > 0.1 ? c : theme.border;
+      busCtx.globalAlpha = isSelected ? 0.9 : (pulse > 0.1 ? 0.45 + pulse * 0.45 : 0.72);
+      busCtx.stroke();
+      busCtx.restore();
+
+      // Draw tiny readable bus label at midpoint on wide screens
+      if (window.innerWidth >= 960) {
+        const mid = pointAlong(pts, 0.5);
+        const label = state.busMode ? edge.labelBus : edge.labelGuided;
+        busCtx.save();
+        busCtx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const tw = busCtx.measureText(label).width;
+        const padX = 5;
+        const bx = mid.x - tw / 2 - padX;
+        const by = mid.y - 9;
+        busCtx.fillStyle = theme.card;
+        busCtx.strokeStyle = isSelected ? c : theme.border;
+        busCtx.lineWidth = 1;
+        busCtx.beginPath();
+        busCtx.roundRect(bx, by, tw + padX * 2, 18, 4);
+        busCtx.fill();
+        busCtx.stroke();
+        busCtx.fillStyle = isSelected ? c : theme.muted;
+        busCtx.textAlign = 'center';
+        busCtx.textBaseline = 'middle';
+        busCtx.fillText(label, mid.x, mid.y);
+        busCtx.restore();
+      }
+    });
+
+    // Draw moving packets
+    state.packets.forEach(p => {
+      const pts = pathCache[p.edgeId];
+      if (!pts) return;
+      const frac = p.dir === 1 ? p.t : 1 - p.t;
+      const pos = pointAlong(pts, frac);
+      const trailPos = pointAlong(pts, Math.max(0, Math.min(1, p.dir === 1 ? p.t - 0.14 : 1 - p.t + 0.14)));
+      const c = colorForKind(p.kind);
+
+      // Subtle tail line
+      busCtx.save();
+      busCtx.beginPath();
+      busCtx.moveTo(trailPos.x, trailPos.y);
+      busCtx.lineTo(pos.x, pos.y);
+      busCtx.strokeStyle = c;
+      busCtx.lineWidth = 3;
+      busCtx.lineCap = 'round';
+      busCtx.globalAlpha = 0.55;
+      busCtx.stroke();
+      busCtx.restore();
+
+      // Pill badge for moving packet
+      const txt = p.label || tagForKind(p.kind);
+      busCtx.save();
+      busCtx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = busCtx.measureText(txt).width;
+      const pw = Math.max(24, tw + 10);
+      const ph = 18;
+      busCtx.fillStyle = c;
+      busCtx.shadowColor = c;
+      busCtx.shadowBlur = 8;
+      busCtx.beginPath();
+      busCtx.roundRect(pos.x - pw / 2, pos.y - ph / 2, pw, ph, 9);
+      busCtx.fill();
+      busCtx.shadowBlur = 0;
+      busCtx.fillStyle = theme.isLight ? '#ffffff' : '#0f172a';
+      busCtx.textAlign = 'center';
+      busCtx.textBaseline = 'middle';
+      busCtx.fillText(txt, pos.x, pos.y + 0.5);
+      busCtx.restore();
+    });
+  }
+
+  // ===== GPU Mini Display Canvas =====
+  function drawDisplay() {
+    const rect = gpuCanvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.floor(rect.width));
+    const h = Math.max(1, Math.floor(rect.height));
+    if (gpuCanvas.width !== w * dpr || gpuCanvas.height !== h * dpr) {
+      gpuCanvas.width = w * dpr;
+      gpuCanvas.height = h * dpr;
+    }
+    gpuCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    gpuCtx.clearRect(0, 0, w, h);
+
+    // Subtle background fill
+    gpuCtx.fillStyle = theme.bg;
+    gpuCtx.fillRect(0, 0, w, h);
+
+    // Rotating 3D wireframe octahedron/cube representing GPU frame output
+    const cx = w / 2;
+    const cy = h / 2 + 2;
+    const sz = Math.min(w, h) * 0.28;
+    const a = state.displayPhase;
+    const b = a * 0.65;
+    const verts = [
+      [-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+      [-1,-1, 1],[1,-1, 1],[1,1, 1],[-1,1, 1]
+    ].map(([x, y, z]) => {
+      // rotate Y
+      const x1 = x * Math.cos(a) - z * Math.sin(a);
+      const z1 = x * Math.sin(a) + z * Math.cos(a);
+      // rotate X
+      const y2 = y * Math.cos(b) - z1 * Math.sin(b);
+      const z2 = y * Math.sin(b) + z1 * Math.cos(b);
+      const scale = 2.6 / (3.4 + z2);
+      return { x: cx + x1 * sz * scale * 1.4, y: cy + y2 * sz * scale * 1.4 };
+    });
+    const edges = [
+      [0,1],[1,2],[2,3],[3,0],
+      [4,5],[5,6],[6,7],[7,4],
+      [0,4],[1,5],[2,6],[3,7]
+    ];
+
+    gpuCtx.strokeStyle = theme.draw;
+    gpuCtx.lineWidth = state.displayPulse > 0.2 ? 2 : 1.4;
+    gpuCtx.globalAlpha = 0.55 + state.displayPulse * 0.45;
+    gpuCtx.beginPath();
+    edges.forEach(([i, j]) => {
+      gpuCtx.moveTo(verts[i].x, verts[i].y);
+      gpuCtx.lineTo(verts[j].x, verts[j].y);
+    });
+    gpuCtx.stroke();
+    gpuCtx.globalAlpha = 1;
+
+    // Small scanline / frame tag
+    gpuCtx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    gpuCtx.fillStyle = theme.muted;
+    gpuCtx.fillText(state.lastFrameTag, 6, 14);
+  }
+
+  // ===== Render DOM Panels =====
+  function renderInspector() {
+    const info = INSPECTOR_INFO[state.selectedNode] || INSPECTOR_INFO.scheduler;
+    document.getElementById('insp-title').textContent = info.title;
+    const badge = document.getElementById('insp-badge');
+    badge.textContent = info.badge;
+    badge.className = `text-xs font-mono px-1.5 py-0.5 rounded ${info.badgeClass}`;
+    document.getElementById('insp-summary').textContent = info.summary;
+    const ul = document.getElementById('insp-bullets');
+    let bullets = info.bullets;
+    let m1 = info.m1;
+    let m2 = info.m2;
+
+    if (state.liveMode && state.liveData && state.selectedNode === 'gpu' && state.liveData.gpu && state.liveData.gpu.available) {
+      const g = state.liveData.gpu;
+      document.getElementById('insp-title').textContent = g.name || info.title;
+      bullets = [];
+      if (g.mem_ctrl_pct != null) bullets.push(`VRAM Memory Controller: ${Math.round(g.mem_ctrl_pct)}% busy`);
+      if (g.clock_gpu_mhz != null) {
+        const memClk = g.clock_mem_mhz != null ? ` · Mem ${g.clock_mem_mhz} MHz` : '';
+        bullets.push(`Clocks: Core ${g.clock_gpu_mhz} MHz${memClk}`);
+      }
+      if (g.power_w != null) {
+        const lim = g.power_limit_w != null ? ` / ${Math.round(g.power_limit_w)} W` : '';
+        bullets.push(`Power draw: ${g.power_w.toFixed(1)} W${lim}${g.pstate ? ` (${g.pstate})` : ''}`);
+      }
+      if (g.fan_pct != null) bullets.push(`Fan speed: ${Math.round(g.fan_pct)}%${g.fan_pct === 0 ? ' (idle stop)' : ''}`);
+      if (g.clock_video_mhz != null) bullets.push(`Video engine clock: ${g.clock_video_mhz} MHz`);
+      if (g.video_decode_pct != null) bullets.push(`Video Decode engine: ${Math.round(g.video_decode_pct)}%`);
+      if (g.gpus_count && g.gpus_count > 1) bullets.push(`Detected ${g.gpus_count} GPUs — showing primary active adapter`);
+      if (!bullets.length) bullets = info.bullets;
+      m1 = g.pcie_label || (g.source === 'nvidia-smi' ? 'NVIDIA PCIe' : 'Win GPU Counters');
+      m2 = g.temp_c != null ? `${Math.round(g.temp_c)}°C live` : (g.available ? `${Math.round(g.util_pct)}% load` : info.m2);
+    }
+
+    ul.innerHTML = bullets.map(b => `<li>${b}</li>`).join('');
+    document.getElementById('insp-m1').textContent = m1;
+    document.getElementById('insp-m2').textContent = m2;
+
+    document.querySelectorAll('[data-node]').forEach(el => {
+      el.classList.toggle('is-selected', el.getAttribute('data-node') === state.selectedNode);
+    });
+  }
+
+  function renderLog() {
+    const el = document.getElementById('trace-log');
+    if (!state.log.length) {
+      el.innerHTML = `<div class="text-[var(--muted-foreground)]">Trace cleared. Trigger any job to watch the path.</div>`;
+      return;
+    }
+    el.innerHTML = state.log.map(entry => `
+      <div class="flex items-start gap-2 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1.5">
+        <span class="shrink-0 font-mono px-1 py-0.5 rounded ${badgeClassForKind(entry.kind)}">${tagForKind(entry.kind)}</span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center justify-between gap-2 text-[var(--muted-foreground)] font-mono">
+            <span class="truncate">${entry.path}</span>
+            <span class="shrink-0">${entry.ts}</span>
+          </div>
+          <div class="text-[var(--foreground)] mt-0.5 break-words">${entry.msg}</div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderCoreGrid(coresData) {
+    // Dynamically rebuild core tiles when core count changes (e.g., 8/12/16/24 logical threads on Windows 11)
+    if (cpuCoresEl.childElementCount !== coresData.length) {
+      cpuCoresEl.innerHTML = '';
+      const cols = coresData.length <= 4 ? 'grid-cols-2 sm:grid-cols-4' :
+                   coresData.length <= 8 ? 'grid-cols-2 sm:grid-cols-4' :
+                   'grid-cols-3 sm:grid-cols-6';
+      cpuCoresEl.className = `grid ${cols} gap-2`;
+      coreEls.length = 0;
+      coresData.forEach(c => {
+        const div = document.createElement('div');
+        div.className = 'rounded-md border border-[var(--border)] bg-[var(--card)] p-2 flex flex-col gap-1 min-w-0';
+        div.innerHTML = `
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-mono font-semibold">${c.name}</span>
+            <span data-role="stage" class="font-mono text-[var(--muted-foreground)]">IDLE</span>
+          </div>
+          <div data-role="job" class="text-xs truncate text-[var(--muted-foreground)]">—</div>
+          <div class="w-full h-1 rounded-full bg-[var(--background)] overflow-hidden">
+            <div data-role="bar" class="h-full" style="width: 0%; background: var(--primary);"></div>
+          </div>
+        `;
+        cpuCoresEl.appendChild(div);
+        coreEls.push({
+          root: div,
+          stage: div.querySelector('[data-role="stage"]'),
+          job: div.querySelector('[data-role="job"]'),
+          bar: div.querySelector('[data-role="bar"]'),
+        });
+      });
+    }
+    coresData.forEach((c, i) => {
+      const ui = coreEls[i];
+      ui.stage.textContent = c.stage;
+      ui.stage.style.color = c.active ? colorForKind(c.kind) : theme.muted;
+      ui.job.textContent = c.label;
+      ui.job.style.color = c.active ? theme.fg : theme.muted;
+      ui.bar.style.background = colorForKind(c.kind);
+      ui.bar.style.width = `${c.pct}%`;
+      ui.root.style.borderColor = c.active ? colorForKind(c.kind) : theme.border;
+    });
+  }
+
+  function formatBytesRate(kbPerS) {
+    if (kbPerS >= 1024) return `${(kbPerS / 1024).toFixed(1)} MB/s`;
+    return `${Math.round(kbPerS)} KB/s`;
+  }
+
+  function formatBigRate(n) {
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M/s`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k/s`;
+    return `${n}/s`;
+  }
+
+  function renderUI() {
+    // Node glow classes
+    document.querySelectorAll('[data-node]').forEach(el => {
+      const id = el.getAttribute('data-node');
+      el.classList.remove('is-active-job', 'is-active-mem', 'is-active-draw', 'is-active-dma', 'is-active-irq');
+      const g = state.nodeGlow[id];
+      if (g) el.classList.add(`is-active-${g.kind}`);
+    });
+
+    if (state.liveMode && state.liveData) {
+      const d = state.liveData;
+      // Top active Windows processes inside OS Scheduler card
+      const procs = d.processes || [];
+      document.getElementById('stat-queue').textContent = `${procs.length} top apps`;
+      const qEl = document.getElementById('job-queue-list');
+      if (!procs.length) {
+        qEl.innerHTML = `<span class="text-xs text-[var(--muted-foreground)] italic">Sampling Windows processes…</span>`;
+      } else {
+        qEl.innerHTML = procs.slice(0, 6).map(p => {
+          const hot = p.cpu_pct >= 5;
+          const safeName = String(p.name).replace(/[<>&"]/g, '');
+          return `<span class="text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] ${hot ? 'bus-badge-job' : 'bg-[var(--card)] text-[var(--foreground)]'}" title="PID ${p.pid} · ${p.mem_mb} MB RAM">${safeName} ${p.cpu_pct.toFixed(1)}%</span>`;
+        }).join('');
+      }
+
+      // Live summary card
+      document.getElementById('stat-completed').textContent = d.hostname || 'Windows 11';
+      document.getElementById('kpi-cpu').textContent = `${Math.round(d.cpu.overall_pct)}%`;
+      document.getElementById('kpi-ram').textContent = `${Math.round(d.ram.used_pct)}%`;
+      document.getElementById('kpi-gpu').textContent = d.gpu && d.gpu.available ? `${Math.round(d.gpu.util_pct)}%` : 'N/A';
+
+      const ajEl = document.getElementById('active-jobs-strip');
+      ajEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2 rounded bg-[var(--card)] border border-[var(--border)] px-2 py-1">
+          <span class="text-[var(--muted-foreground)]">Context switches</span>
+          <span class="font-mono">${formatBigRate(d.cpu.ctx_per_s)}</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 rounded bg-[var(--card)] border border-[var(--border)] px-2 py-1">
+          <span class="text-[var(--muted-foreground)]">Syscalls</span>
+          <span class="font-mono">${formatBigRate(d.cpu.syscalls_per_s)}</span>
+        </div>
+      `;
+
+      // Real CPU cores (cap display cleanly at 12 clusters if very high thread count)
+      const perCore = d.cpu.per_core || [];
+      document.getElementById('cpu-title').textContent = `Processor (${d.cpu.core_count} Logical Cores)`;
+      let coreItems = [];
+      if (perCore.length <= 12) {
+        coreItems = perCore.map((pct, i) => ({
+          name: `C${i}`,
+          pct: Math.round(pct),
+          active: pct >= 8,
+          stage: pct >= 60 ? 'BUSY' : pct >= 12 ? 'EXEC' : 'IDLE',
+          kind: pct >= 70 ? 'irq' : 'job',
+          label: `${pct.toFixed(0)}% load`,
+        }));
+      } else {
+        const groupSize = Math.ceil(perCore.length / 12);
+        for (let i = 0; i < perCore.length; i += groupSize) {
+          const slice = perCore.slice(i, i + groupSize);
+          const avg = slice.reduce((a, b) => a + b, 0) / slice.length;
+          const endIdx = Math.min(perCore.length - 1, i + groupSize - 1);
+          coreItems.push({
+            name: `C${i}-${endIdx}`,
+            pct: Math.round(avg),
+            active: avg >= 8,
+            stage: avg >= 60 ? 'BUSY' : avg >= 12 ? 'EXEC' : 'IDLE',
+            kind: avg >= 70 ? 'irq' : 'job',
+            label: `${avg.toFixed(0)}% avg`,
+          });
+        }
+      }
+      renderCoreGrid(coreItems);
+
+      document.getElementById('stat-ipc').textContent = d.cpu.freq_ghz ? `${d.cpu.freq_ghz.toFixed(2)} GHz` : `${Math.round(d.cpu.overall_pct)}%`;
+      document.getElementById('stat-irqs').textContent = `${formatBigRate(d.cpu.irq_per_s)} IRQ`;
+
+      // Cache counters aren't exposed by standard Windows user-mode APIs — be honest
+      document.getElementById('cache-hit').textContent = 'Hardware';
+      document.getElementById('cache-miss').textContent = 'private';
+      document.getElementById('cache-rate').textContent = 'OS N/A';
+
+      // RAM
+      document.getElementById('stat-ram-gb').textContent = `${d.ram.used_gb.toFixed(1)} / ${d.ram.total_gb.toFixed(0)} GB`;
+      document.getElementById('ram-bar').style.width = `${Math.round(d.ram.used_pct)}%`;
+      document.getElementById('stat-ram-ops').textContent = `${Math.round(d.ram.used_pct)}% used`;
+      const filledCount = Math.round((d.ram.used_pct / 100) * state.ramCells.length);
+      state.ramCells.forEach((cell, i) => {
+        const el = ramEls[i];
+        if (cell.heat > 0.08) {
+          const c = colorForKind(cell.heatKind);
+          el.style.background = `color-mix(in srgb, ${c} ${Math.round(28 + cell.heat * 55)}%, transparent)`;
+          el.style.borderColor = c;
+        } else if (i < filledCount) {
+          el.style.background = i < 4
+            ? `color-mix(in srgb, var(--primary) 22%, transparent)`
+            : `color-mix(in srgb, var(--chart-2) 22%, transparent)`;
+          el.style.borderColor = 'var(--border)';
+        } else {
+          el.style.background = 'var(--card)';
+          el.style.borderColor = 'var(--border)';
+        }
+      });
+
+      // GPU
+      const g = d.gpu || {};
+      const gLoad = g.available ? Math.round(g.util_pct) : 0;
+      document.getElementById('gpu-title').textContent = g.name ? g.name : 'Graphics Card (PCIe x16)';
+      document.getElementById('stat-gpu-load').textContent = g.available ? `${gLoad}%` : 'N/A';
+
+      const pillParts = [];
+      if (g.temp_c != null) pillParts.push(`${Math.round(g.temp_c)}°C`);
+      if (g.power_w != null) pillParts.push(`${Math.round(g.power_w)}W`);
+      document.getElementById('stat-fps').textContent = pillParts.length
+        ? pillParts.join(' · ')
+        : (g.available ? g.source : 'No sensor');
+
+      // Update PCIe bus rail & canvas bus label with real negotiated link (e.g., PCIe Gen4 x8 for RTX 4060 Ti!)
+      const gpuEdge = EDGES.find(e => e.id === 'bridge_gpu');
+      if (g.pcie_label) {
+        document.getElementById('bus-pcie16').textContent = `${g.pcie_label} → GPU`;
+        if (gpuEdge) gpuEdge.labelBus = g.pcie_label;
+      } else {
+        document.getElementById('bus-pcie16').textContent = 'PCIe → GPU';
+        if (gpuEdge) gpuEdge.labelBus = 'PCIe x16';
+      }
+
+      const metaBits = [];
+      if (g.pcie_label) metaBits.push(`<span>${g.pcie_label}</span>`);
+      if (g.mem_ctrl_pct != null) metaBits.push(`<span>MemCtrl ${Math.round(g.mem_ctrl_pct)}%</span>`);
+      if (g.clock_gpu_mhz != null) metaBits.push(`<span>${g.clock_gpu_mhz} MHz${g.pstate ? ` · ${g.pstate}` : ''}</span>`);
+      if (g.fan_pct != null) metaBits.push(`<span>Fan ${Math.round(g.fan_pct)}%</span>`);
+      if (g.video_decode_pct != null && g.video_decode_pct > 0) metaBits.push(`<span>VidDec ${Math.round(g.video_decode_pct)}%</span>`);
+      document.getElementById('gpu-meta-strip').innerHTML = metaBits.length
+        ? metaBits.join('')
+        : '<span>Receives draw calls from CPU + textures from RAM</span>';
+
+      if (g.vram_used_gb != null && g.vram_total_gb != null && g.vram_total_gb > 0) {
+        document.getElementById('stat-vram').textContent = `${g.vram_used_gb.toFixed(1)} / ${g.vram_total_gb.toFixed(1)} GB`;
+        document.getElementById('vram-bar').style.width = `${Math.round((g.vram_used_gb / g.vram_total_gb) * 100)}%`;
+      } else if (g.vram_used_gb != null) {
+        document.getElementById('stat-vram').textContent = `${g.vram_used_gb.toFixed(1)} GB used`;
+        document.getElementById('vram-bar').style.width = `${Math.min(100, Math.round(g.vram_used_gb * 12))}%`;
+      } else {
+        document.getElementById('stat-vram').textContent = 'OS N/A';
+        document.getElementById('vram-bar').style.width = '0%';
+      }
+      document.getElementById('display-status').textContent = g.available && gLoad > 20 ? 'ACTIVE' : 'LIVE';
+      document.getElementById('display-status').style.color = g.available && gLoad > 20 ? theme.draw : theme.muted;
+      state.shaderCells.forEach((v, i) => {
+        shaderEls[i].style.background = v > 0.08
+          ? `color-mix(in srgb, var(--chart-3) ${Math.round(25 + v * 70)}%, transparent)`
+          : 'var(--background)';
+      });
+
+      // I/O Cards
+      const diskTotal = d.disk.read_mb_s + d.disk.write_mb_s;
+      document.getElementById('nvme-metric-label').textContent = `R ${d.disk.read_mb_s.toFixed(1)} / W ${d.disk.write_mb_s.toFixed(1)}`;
+      document.getElementById('stat-nvme').textContent = `${Math.round(d.disk.iops)} IOPS`;
+      document.getElementById('state-nvme').textContent = diskTotal > 0.5 ? 'DMA' : 'IDLE';
+
+      document.getElementById('nic-metric-label').textContent = `↓ ${formatBytesRate(d.net.rx_kb_s)} ↑ ${formatBytesRate(d.net.tx_kb_s)}`;
+      document.getElementById('stat-nic').textContent = `${Math.round(d.net.pps)} pkt/s`;
+      document.getElementById('state-nic').textContent = d.net.pps > 5 ? 'RX/TX' : 'IDLE';
+
+      document.getElementById('usb-metric-label').textContent = 'Interrupts';
+      document.getElementById('stat-usb').textContent = formatBigRate(d.cpu.irq_per_s);
+      document.getElementById('state-usb').textContent = d.cpu.irq_per_s > 2000 ? 'BUSY' : 'READY';
+      return;
+    }
+
+    // ===== Simulation Mode UI =====
+    document.getElementById('cpu-title').textContent = 'Processor (4 Cores)';
+    document.getElementById('gpu-title').textContent = 'Graphics Card (PCIe x16)';
+    document.getElementById('bus-pcie16').textContent = 'PCIe x16 → GPU';
+    const simGpuEdge = EDGES.find(e => e.id === 'bridge_gpu');
+    if (simGpuEdge) simGpuEdge.labelBus = 'PCIe x16';
+    document.getElementById('gpu-meta-strip').innerHTML = '<span>Receives draw calls from CPU + textures from RAM</span>';
+    document.getElementById('nvme-metric-label').textContent = 'I/O ops';
+    document.getElementById('nic-metric-label').textContent = 'Packets';
+    document.getElementById('usb-metric-label').textContent = 'Events';
+
+    // Scheduler queue
+    document.getElementById('stat-queue').textContent = `${state.queue.length} queued`;
+    const qEl = document.getElementById('job-queue-list');
+    if (!state.queue.length) {
+      qEl.innerHTML = `<span class="text-xs text-[var(--muted-foreground)] italic">All runnable jobs dispatched to cores.</span>`;
+    } else {
+      qEl.innerHTML = state.queue.slice(0, 6).map(j =>
+        `<span class="text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] ${badgeClassForKind(j.kind)}">${j.name}</span>`
+      ).join('');
+    }
+
+    // Active jobs strip
+    document.getElementById('stat-completed').textContent = `${state.completedCount} done`;
+    const ajEl = document.getElementById('active-jobs-strip');
+    if (!state.jobs.length) {
+      ajEl.innerHTML = `<div class="text-[var(--muted-foreground)]">No multi-stage jobs in flight.</div>`;
+    } else {
+      ajEl.innerHTML = state.jobs.slice(0, 3).map(j => `
+        <div class="flex items-center justify-between gap-2 rounded bg-[var(--card)] border border-[var(--border)] px-2 py-1">
+          <span class="font-medium truncate">${j.name}</span>
+          <span class="font-mono text-[var(--muted-foreground)] shrink-0">${j.stepText}</span>
+        </div>
+      `).join('');
+    }
+
+    // CPU cores & KPIs
+    let busySum = 0;
+    const simCoreItems = state.cores.map(c => {
+      const active = c.stage !== 'IDLE';
+      busySum += active ? 100 : (c.busyHist * 40);
+      return {
+        name: `C${c.id}`,
+        pct: active ? Math.min(100, Math.max(25, Math.round(c.timer * 75))) : 0,
+        active,
+        stage: c.stage,
+        kind: c.kind,
+        label: active ? c.label : '—',
+      };
+    });
+    renderCoreGrid(simCoreItems);
+    const cpuPct = Math.min(100, Math.round(busySum / state.cores.length));
+    document.getElementById('kpi-cpu').textContent = `${cpuPct}%`;
+    document.getElementById('stat-ipc').textContent = `IPC ${(0.3 + (cpuPct / 100) * 3.1).toFixed(1)}`;
+    document.getElementById('stat-irqs').textContent = `${state.irqCount} IRQs`;
+
+    // Cache stats
+    const totalCache = state.cacheHits + state.cacheMisses;
+    document.getElementById('cache-hit').textContent = `${state.cacheHits} hit`;
+    document.getElementById('cache-miss').textContent = `${state.cacheMisses} miss`;
+    document.getElementById('cache-rate').textContent = totalCache > 0 ? `${Math.round((state.cacheHits / totalCache) * 100)}%` : '—';
+
+    // RAM
+    document.getElementById('kpi-ram').textContent = `${state.ramUsedPct}%`;
+    document.getElementById('stat-ram-gb').textContent = `${((state.ramUsedPct / 100) * 16).toFixed(1)} / 16 GB`;
+    document.getElementById('ram-bar').style.width = `${state.ramUsedPct}%`;
+    document.getElementById('stat-ram-ops').textContent = `${state.ramReads} R / ${state.ramWrites} W`;
+
+    state.ramCells.forEach((cell, i) => {
+      const el = ramEls[i];
+      if (cell.heat > 0.05) {
+        const c = colorForKind(cell.heatKind);
+        el.style.background = `color-mix(in srgb, ${c} ${Math.round(28 + cell.heat * 55)}%, transparent)`;
+        el.style.borderColor = c;
+      } else if (cell.role === 'kernel') {
+        el.style.background = `color-mix(in srgb, var(--primary) 16%, transparent)`;
+        el.style.borderColor = 'var(--border)';
+      } else if (cell.role === 'app') {
+        el.style.background = `color-mix(in srgb, var(--chart-2) 16%, transparent)`;
+        el.style.borderColor = 'var(--border)';
+      } else if (cell.role === 'tex') {
+        el.style.background = `color-mix(in srgb, var(--chart-3) 18%, transparent)`;
+        el.style.borderColor = 'var(--border)';
+      } else if (cell.role === 'dma') {
+        el.style.background = `color-mix(in srgb, var(--success) 18%, transparent)`;
+        el.style.borderColor = 'var(--border)';
+      } else {
+        el.style.background = 'var(--card)';
+        el.style.borderColor = 'var(--border)';
+      }
+    });
+
+    // GPU
+    const gpuRound = Math.round(state.gpuLoad);
+    document.getElementById('kpi-gpu').textContent = `${gpuRound}%`;
+    document.getElementById('stat-gpu-load').textContent = `${gpuRound}%`;
+    document.getElementById('stat-fps').textContent = `${state.framesRendered} frames`;
+    document.getElementById('stat-vram').textContent = `${((state.vramUsedPct / 100) * 8).toFixed(1)} / 8 GB`;
+    document.getElementById('vram-bar').style.width = `${Math.round(state.vramUsedPct)}%`;
+    document.getElementById('display-status').textContent = state.displayPulse > 0.25 ? 'FLIP!' : 'VSYNC';
+    document.getElementById('display-status').style.color = state.displayPulse > 0.25 ? theme.draw : theme.muted;
+    state.shaderCells.forEach((v, i) => {
+      shaderEls[i].style.background = v > 0.08
+        ? `color-mix(in srgb, var(--chart-3) ${Math.round(25 + v * 70)}%, transparent)`
+        : 'var(--background)';
+    });
+
+    // I/O cards
+    document.getElementById('state-nvme').textContent = state.deviceStates.nvme;
+    document.getElementById('state-nic').textContent = state.deviceStates.nic;
+    document.getElementById('state-usb').textContent = state.deviceStates.usb;
+    document.getElementById('stat-nvme').textContent = `${state.nvmeOps} ops`;
+    document.getElementById('stat-nic').textContent = `${state.nicPkts} pkt`;
+    document.getElementById('stat-usb').textContent = `${state.usbEvents} evt`;
+  }
+
+  // ===== Event Wiring =====
+  btnPlay.addEventListener('click', () => {
+    state.playing = !state.playing;
+    playIcon.textContent = state.playing ? '❚❚' : '▶';
+    playLabel.textContent = state.playing ? 'Pause' : 'Play';
+    btnStep.disabled = state.playing;
+  });
+  btnStep.disabled = state.playing;
+
+  btnStep.addEventListener('click', () => {
+    if (!state.playing) {
+      stepSim(0.18);
+      renderUI();
+      drawBuses();
+      drawDisplay();
+    }
+  });
+
+  speedSlider.addEventListener('input', () => {
+    state.speed = parseFloat(speedSlider.value);
+    speedVal.textContent = `${state.speed.toFixed(1)}x`;
+  });
+
+  btnAuto.addEventListener('click', () => {
+    state.autoTraffic = !state.autoTraffic;
+    btnAuto.textContent = `Auto: ${state.autoTraffic ? 'ON' : 'OFF'}`;
+    btnAuto.style.borderColor = state.autoTraffic ? theme.job : theme.border;
+    btnAuto.style.color = state.autoTraffic ? theme.job : theme.muted;
+  });
+
+  btnView.addEventListener('click', () => {
+    state.busMode = !state.busMode;
+    btnView.textContent = `Mode: ${state.busMode ? 'Bus Tech' : 'Guided'}`;
+    document.getElementById('bus-hint').textContent = state.busMode
+      ? 'Protocols: DDR5 · PCIe Gen4/5 x16/x4/x1 · DMA · IRQ'
+      : 'Paths: DDR5 · PCIe x16 · DMA · IRQ';
+    drawBuses();
+  });
+
+  btnReset.addEventListener('click', () => {
+    state.queue = [];
+    state.jobs = [];
+    state.packets = [];
+    timers.length = 0;
+    state.completedCount = 0;
+    state.irqCount = 0;
+    state.cacheHits = 0;
+    state.cacheMisses = 0;
+    state.ramReads = 0;
+    state.ramWrites = 0;
+    state.framesRendered = 0;
+    state.nvmeOps = 0;
+    state.nicPkts = 0;
+    state.usbEvents = 0;
+    state.gpuLoad = 0;
+    state.log = [];
+    state.cores.forEach(c => { c.stage = 'IDLE'; c.jobId = null; c.label = ''; c.timer = 0; });
+    state.ramCells.forEach((c, i) => { c.role = RAM_KINDS[i]; c.heat = 0; });
+    renderLog();
+    renderUI();
+    drawBuses();
+    drawDisplay();
+    if (!state.liveMode) launchWorkload('game');
+  });
+
+  btnClearLog.addEventListener('click', () => {
+    state.log = [];
+    renderLog();
+  });
+
+  document.querySelectorAll('[data-workload]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (state.liveMode) setSourceMode(false);
+      launchWorkload(btn.getAttribute('data-workload'));
+      renderUI();
+      drawBuses();
+    });
+  });
+
+  document.querySelectorAll('[data-node]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.selectedNode = el.getAttribute('data-node');
+      renderInspector();
+      drawBuses();
+    });
+  });
+
+  // ===== Live Windows 11 Telemetry Bridge =====
+  const btnSource = document.getElementById('btn-source');
+  const sourceDot = document.getElementById('source-dot');
+  const sourceText = document.getElementById('source-text');
+  const sourceBadge = document.getElementById('source-badge');
+  const schedDesc = document.getElementById('scheduler-desc');
+  let liveTimer = null;
+  let lastLiveCpuLogTs = 0;
+
+  function setSourceMode(isLive) {
+    state.liveMode = !!isLive;
+    state.queue = [];
+    state.jobs = [];
+    state.packets = [];
+    timers.length = 0;
+
+    if (state.liveMode) {
+      btnSource.textContent = 'Source: Live PC';
+      btnSource.style.borderColor = theme.dma;
+      btnSource.style.color = theme.dma;
+      sourceDot.classList.remove('hidden');
+      sourceDot.style.background = theme.dma;
+      sourceText.textContent = 'Live: Windows 11';
+      sourceBadge.style.borderColor = theme.dma;
+      sourceBadge.style.color = theme.fg;
+      schedDesc.textContent = 'Real top Windows processes currently feeding jobs into your CPU cores.';
+      btnAuto.disabled = true;
+      btnAuto.style.opacity = '0.45';
+      pushLog('dma', 'Collector', 'Connected to live Windows 11 PC telemetry');
+    } else {
+      btnSource.textContent = 'Source: Sim';
+      btnSource.style.borderColor = theme.border;
+      btnSource.style.color = theme.muted;
+      sourceDot.classList.add('hidden');
+      sourceText.textContent = 'Interactive Simulation';
+      sourceBadge.style.borderColor = theme.border;
+      sourceBadge.style.color = theme.muted;
+      schedDesc.textContent = 'Decides which app thread or system call runs next on an open CPU core.';
+      btnAuto.disabled = false;
+      btnAuto.style.opacity = '1';
+      launchWorkload('game');
+    }
+    renderInspector();
+    renderUI();
+    drawBuses();
+  }
+
+  btnSource.addEventListener('click', () => {
+    setSourceMode(!state.liveMode);
+  });
+
+  function applyLiveTelemetry(d) {
+    state.liveData = d;
+    if (!state.liveMode) return;
+
+    const cpuPct = d.cpu.overall_pct || 0;
+    const diskR = d.disk.read_mb_s || 0;
+    const diskW = d.disk.write_mb_s || 0;
+    const netRx = d.net.rx_kb_s || 0;
+    const netTx = d.net.tx_kb_s || 0;
+    const gpuPct = d.gpu && d.gpu.available ? (d.gpu.util_pct || 0) : 0;
+
+    state.gpuLoad = gpuPct;
+    if (d.gpu && d.gpu.available) {
+      state.lastFrameTag = `${Math.round(gpuPct)}%`;
+    } else {
+      state.lastFrameTag = 'LIVE';
+    }
+
+    // Drive real animated bus packets proportional to actual PC activity
+    if (cpuPct > 4) {
+      const topApp = (d.processes && d.processes[0] && d.processes[0].name) ? d.processes[0].name.replace(/\.exe$/i, '').slice(0, 8) : 'APP';
+      spawnPacket({ edgeId: 'sched_cpu', dir: 1, kind: 'job', label: topApp, speed: 1.45 });
+      glowNode('scheduler', 'job', 0.45);
+      glowNode('cpu', cpuPct > 65 ? 'irq' : 'job', 0.45);
+      if (cpuPct > 15) {
+        spawnPacket({ edgeId: 'cpu_ram', dir: Math.random() < 0.5 ? 1 : -1, kind: 'mem', label: 'MEM', speed: 1.6 });
+        heatRam('app', 'mem', 1);
+      }
+    }
+
+    if (diskR > 0.25) {
+      glowNode('nvme', 'dma', 0.65);
+      heatRam('dma', 'dma', 2);
+      sendChain([{ edgeId: 'bridge_nvme', dir: -1 }, { edgeId: 'ram_bridge', dir: -1 }], {
+        kind: 'dma',
+        label: `${diskR.toFixed(diskR >= 10 ? 0 : 1)}M`,
+        speed: 1.5,
+      });
+      if (diskR >= 5) pushLog('dma', 'NVMe → RAM', `Disk read burst: ${diskR.toFixed(1)} MB/s (${Math.round(d.disk.iops)} IOPS)`);
+    } else if (diskW > 0.25) {
+      glowNode('nvme', 'dma', 0.65);
+      sendChain([{ edgeId: 'ram_bridge', dir: 1 }, { edgeId: 'bridge_nvme', dir: 1 }], {
+        kind: 'dma',
+        label: `${diskW.toFixed(diskW >= 10 ? 0 : 1)}M`,
+        speed: 1.5,
+      });
+      if (diskW >= 5) pushLog('dma', 'RAM → NVMe', `Disk write burst: ${diskW.toFixed(1)} MB/s (${Math.round(d.disk.iops)} IOPS)`);
+    }
+
+    if (netRx > 4 || netTx > 4) {
+      glowNode('nic', 'mem', 0.55);
+      if (netRx >= netTx) {
+        sendChain([{ edgeId: 'bridge_nic', dir: -1 }, { edgeId: 'ram_bridge', dir: -1 }], {
+          kind: 'mem',
+          label: 'RX',
+          speed: 1.65,
+        });
+      } else {
+        sendChain([{ edgeId: 'ram_bridge', dir: 1 }, { edgeId: 'bridge_nic', dir: 1 }], {
+          kind: 'mem',
+          label: 'TX',
+          speed: 1.65,
+        });
+      }
+      if (netRx > 512 || netTx > 512) {
+        pushLog('mem', 'NIC ↔ RAM', `Network spike: ↓ ${formatBytesRate(netRx)} / ↑ ${formatBytesRate(netTx)}`);
+      }
+    }
+
+    if (d.cpu.irq_per_s > 2500) {
+      glowNode('usb', 'irq', 0.45);
+      sendChain([{ edgeId: 'bridge_usb', dir: -1 }, { edgeId: 'cpu_bridge', dir: -1 }], {
+        kind: 'irq',
+        label: 'IRQ',
+        speed: 2.0,
+      });
+    }
+
+    if (gpuPct > 5) {
+      glowNode('gpu', 'draw', 0.6);
+      state.displayPulse = Math.min(1, 0.25 + gpuPct / 100);
+      sendChain([{ edgeId: 'cpu_bridge', dir: 1 }, { edgeId: 'bridge_gpu', dir: 1 }], {
+        kind: 'draw',
+        label: `${Math.round(gpuPct)}%`,
+        speed: 1.45,
+      });
+    }
+    if (d.gpu && d.gpu.mem_ctrl_pct != null && d.gpu.mem_ctrl_pct > 8) {
+      sendChain([{ edgeId: 'ram_bridge', dir: 1 }, { edgeId: 'bridge_gpu', dir: 1 }], {
+        kind: 'dma',
+        label: `MC ${Math.round(d.gpu.mem_ctrl_pct)}%`,
+        speed: 1.55,
+      });
+    }
+    if (state.selectedNode === 'gpu') {
+      renderInspector();
+    }
+
+    // Periodic concise summary entry in live trace
+    const now = performance.now();
+    if (now - lastLiveCpuLogTs > 5000 && d.processes && d.processes.length) {
+      lastLiveCpuLogTs = now;
+      const top = d.processes[0];
+      pushLog('job', 'OS', `Top job: ${top.name} (${top.cpu_pct.toFixed(1)}% CPU, ${top.mem_mb} MB) · IRQ ${formatBigRate(d.cpu.irq_per_s)}`);
+    }
+  }
+
+  async function pollMetricsOnce() {
+    try {
+      const res = await fetch('/api/metrics', { cache: 'no-store' });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (!data || !data.cpu) return false;
+      applyLiveTelemetry(data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function initLiveBridge() {
+    if (!['http:', 'https:'].includes(location.protocol)) return;
+    if (!['127.0.0.1', 'localhost'].includes(location.hostname)) return;
+    const ok = await pollMetricsOnce();
+    if (!ok) return;
+    btnSource.classList.remove('hidden');
+    setSourceMode(true);
+    liveTimer = setInterval(() => {
+      if (state.liveMode && state.playing) pollMetricsOnce();
+    }, 850);
+  }
+
+  // Resize observer keeps buses glued accurately on any viewport resize
+  const ro = new ResizeObserver(() => {
+    drawBuses();
+    drawDisplay();
+  });
+  ro.observe(elStage);
+  window.addEventListener('resize', () => { drawBuses(); drawDisplay(); });
+
+  // ===== Main Loop =====
+  let lastTs = performance.now();
+  function frame(ts) {
+    const rawDt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+    lastTs = ts;
+    if (state.playing) {
+      stepSim(rawDt * state.speed);
+    }
+    renderUI();
+    drawBuses();
+    drawDisplay();
+    requestAnimationFrame(frame);
+  }
+
+  // Initial seed so it comes alive immediately
+  renderInspector();
+  launchWorkload('game');
+  setTimeoutOrTick(() => launchWorkload('load'), 0.6);
+  requestAnimationFrame(frame);
+  initLiveBridge();
+})();
+</script>
+</body>
+</html>
