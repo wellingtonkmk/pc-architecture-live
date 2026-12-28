@@ -24,6 +24,15 @@ if %errorlevel% neq 0 (
     %PY% -m pip install --user psutil
 )
 
+where nvidia-smi >nul 2>nul
+if %errorlevel%==0 (
+    %PY% -c "import pynvml" >nul 2>nul
+    if %errorlevel% neq 0 (
+        echo Optional: installing nvidia-ml-py for faster zero-subprocess NVIDIA metrics...
+        %PY% -m pip install --user nvidia-ml-py >nul 2>nul
+    )
+)
+
 echo Starting Live PC Architecture Flow...
 %PY% win11_collector.py
 pause

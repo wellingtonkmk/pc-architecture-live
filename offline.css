@@ -1,0 +1,41 @@
+/* Minimal offline fallback stylesheet served when Tailwind script is unavailable (e.g., offline Windows 11 PC) */
+:root { color-scheme: dark light; }
+body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--background); color: var(--foreground); margin: 0; }
+button, select, input { font: inherit; }
+.hidden { display: none !important; }
+.block { display: block; }
+.flex { display: flex; }
+.flex-col { flex-direction: column; }
+.flex-wrap { flex-wrap: wrap; }
+.items-center { align-items: center; }
+.items-start { align-items: flex-start; }
+.items-stretch { align-items: stretch; }
+.justify-between { justify-content: space-between; }
+.shrink-0 { flex-shrink: 0; }
+.min-w-0 { min-width: 0; }
+.flex-1 { flex: 1 1 0%; }
+.grid { display: grid; }
+.grid-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+.grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.gap-1 { gap: 4px; } .gap-1\.5 { gap: 6px; } .gap-2 { gap: 8px; } .gap-2\.5 { gap: 10px; } .gap-3 { gap: 12px; } .gap-4 { gap: 16px; }
+.gap-x-2\.5 { column-gap: 10px; } .gap-x-3 { column-gap: 12px; } .gap-y-1 { row-gap: 4px; }
+.space-y-1 > * + * { margin-top: 4px; } .space-y-1\.5 > * + * { margin-top: 6px; } .space-y-2\.5 > * + * { margin-top: 10px; } .space-y-4 > * + * { margin-top: 16px; }
+.p-2 { padding: 8px; } .p-3 { padding: 12px; } .p-3\.5 { padding: 14px; } .px-1 { padding-left: 4px; padding-right: 4px; } .px-1\.5 { padding-left: 6px; padding-right: 6px; } .px-2 { padding-left: 8px; padding-right: 8px; } .px-2\.5 { padding-left: 10px; padding-right: 10px; } .px-3 { padding-left: 12px; padding-right: 12px; } .py-0\.5 { padding-top: 2px; padding-bottom: 2px; } .py-1 { padding-top: 4px; padding-bottom: 4px; } .py-1\.5 { padding-top: 6px; padding-bottom: 6px; } .py-2 { padding-top: 8px; padding-bottom: 8px; } .py-2\.5 { padding-top: 10px; padding-bottom: 10px; } .py-4 { padding-top: 16px; padding-bottom: 16px; }
+.pt-1\.5 { padding-top: 6px; } .pt-2 { padding-top: 8px; } .pb-3 { padding-bottom: 12px; } .mb-1 { margin-bottom: 4px; } .mb-1\.5 { margin-bottom: 6px; } .mb-2 { margin-bottom: 8px; } .mb-2\.5 { margin-bottom: 10px; } .mb-3 { margin-bottom: 12px; } .mt-0\.5 { margin-top: 2px; } .mt-1 { margin-top: 4px; } .mt-1\.5 { margin-top: 6px; } .mt-2 { margin-top: 8px; } .mt-auto { margin-top: auto; } .mr-1 { margin-right: 4px; } .mx-auto { margin-left: auto; margin-right: auto; }
+.w-full { width: 100%; } .w-1\.5 { width: 6px; } .w-2 { width: 8px; } .w-8 { width: 32px; } .w-16 { width: 64px; } .h-full { height: 100%; } .h-1 { height: 4px; } .h-1\.5 { height: 6px; } .h-2 { height: 8px; } .h-3\.5 { height: 14px; } .h-5 { height: 20px; } .h-\[88px\] { height: 88px; } .min-h-screen { min-height: 100vh; } .max-w-\[1440px\] { max-width: 1440px; } .max-h-\[340px\] { max-height: 340px; }
+.overflow-hidden { overflow: hidden; } .overflow-x-auto { overflow-x: auto; } .overflow-y-auto { overflow-y: auto; }
+.rounded { border-radius: 4px; } .rounded-sm { border-radius: 2px; } .rounded-md { border-radius: 6px; } .rounded-lg { border-radius: 8px; } .rounded-xl { border-radius: 12px; } .rounded-full { border-radius: 9999px; }
+.border { border: 1px solid var(--border); } .border-b { border-bottom: 1px solid var(--border); } .border-t { border-top: 1px solid var(--border); }
+.bg-\[var\(--background\)\] { background: var(--background); } .bg-\[var\(--card\)\] { background: var(--card); } .bg-\[var\(--primary\)\] { background: var(--primary); }
+.text-\[var\(--foreground\)\] { color: var(--foreground); } .text-\[var\(--muted-foreground\)\] { color: var(--muted-foreground); } .text-\[var\(--primary\)\] { color: var(--primary); } .text-\[var\(--primary-foreground\)\] { color: var(--primary-foreground); } .text-\[var\(--success\)\] { color: var(--success); } .text-\[var\(--warning\)\] { color: var(--warning); } .text-\[var\(--chart-2\)\] { color: var(--chart-2); } .text-\[var\(--chart-3\)\] { color: var(--chart-3); }
+.text-xs { font-size: 12px; } .text-sm { font-size: 14px; } .text-lg { font-size: 18px; } .font-medium { font-weight: 500; } .font-semibold { font-weight: 600; } .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; } .tabular-nums { font-variant-numeric: tabular-nums; } .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .text-center { text-align: center; } .text-right { text-align: right; } .cursor-pointer { cursor: pointer; } .italic { font-style: italic; } .list-disc { list-style: disc; } .pl-4 { padding-left: 16px; }
+.relative { position: relative; } .absolute { position: absolute; } .inset-0 { inset: 0; } .pointer-events-none { pointer-events: none; }
+@media (min-width: 640px) {
+  .sm\:flex-row { flex-direction: row; } .sm\:items-center { align-items: center; } .sm\:inline { display: inline; }
+  .sm\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .sm\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } .sm\:grid-cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); } .sm\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .sm\:col-span-6 { grid-column: span 6 / span 6; } .sm\:p-5 { padding: 20px; } .sm\:px-5 { padding-left: 20px; padding-right: 20px; }
+}
+@media (min-width: 768px) { .md\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1280px) { .xl\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); } .xl\:col-span-9 { grid-column: span 9 / span 9; } .xl\:col-span-3 { grid-column: span 3 / span 3; } }

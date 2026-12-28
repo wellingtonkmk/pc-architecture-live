@@ -7,12 +7,22 @@ Usage:
 
 Requirements:
     pip install psutil
+    # Optional (recommended for NVIDIA RTX 4060 Ti / Ada & modern RTX cards):
+    pip install nvidia-ml-py
 
-Notes:
+Features:
     - Binds strictly to 127.0.0.1 (never exposed to your local network).
-    - Reads real CPU, per-core usage, RAM, disk I/O, network I/O, kernel
-      interrupts/syscalls, top processes, and GPU load (NVIDIA via nvidia-smi,
-      or AMD/Intel/NVIDIA 3D engine via built-in Windows 11 performance counters).
+    - Server-Sent Events (/api/stream) push + read-only JSON (/api/metrics).
+    - Idle throttling: slows background loops automatically when no browser tab
+      is connected so overhead stays near zero.
+    - GPU detection priority:
+        1. pynvml (nvidia-ml-py) direct C-API (<1 ms, zero subprocess spawn,
+           includes PCIe Gen/Width, NVENC/NVDEC, clocks, power, fan, throttle flags)
+        2. nvidia-smi rich query -> basic 5-field fallback (multi-GPU aware)
+        3. Persistent Windows typeperf.exe stream (AMD/Intel/universal GPUs,
+           avoids spawning PowerShell repeatedly) -> PowerShell fallback
+    - Per-process CPU %, RAM MB, thread count, and Disk Read/Write KB/s deltas.
+    - Per-disk and per-NIC throughput breakdowns alongside system totals.
 """
 
 from __future__ import annotations
@@ -41,6 +51,7 @@ except ImportError:
 
 BASE_DIR = Path(__file__).resolve().parent
 HTML_FILE = BASE_DIR / "pc_architecture_live.html"
+STATIC_ALLOWLIST = {"offline.css"}
 
 NVIDIA_RICH_FIELDS = (
     "name",
@@ -68,6 +79,9 @@ NVIDIA_BASIC_FIELDS = (
     "temperature.gpu",
 )
 
+IDLE_THRESHOLD_SEC = 15.0
+STREAM_INTERVAL_SEC = 0.75
+
 
 def _run_hidden(cmd: list[str], timeout: float = 2.5) -> str:
     kwargs: dict = {
@@ -87,7 +101,7 @@ def _run_hidden(cmd: list[str], timeout: float = 2.5) -> str:
 def _parse_num(raw: str | None) -> float | None:
     if raw is None:
         return None
-    val = raw.strip()
+    val = raw.strip().strip('"')
     if not val or val.upper() in ("N/A", "[N/A]", "[NOT SUPPORTED]", "UNKNOWN ERROR"):
         return None
     try:
@@ -136,11 +150,9 @@ def _detect_gpu_name_windows() -> str:
         names = [n.strip() for n in out.splitlines()[0].split("|") if n.strip()]
         if not names:
             return ""
-        # Prefer real hardware GPUs over basic/virtual display adapters
         skip_words = ("microsoft basic", "virtual", "parsec", "citrix", "remote display", "idd")
         real = [n for n in names if not any(w in n.lower() for w in skip_words)]
         pool = real or names
-        # Prefer discrete GPU vendors if multiple adapters exist (e.g., RTX 4060 Ti + iGPU)
         for vendor in ("nvidia", "radeon", "arc"):
             for n in pool:
                 if vendor in n.lower():
@@ -148,6 +160,155 @@ def _detect_gpu_name_windows() -> str:
         return pool[0]
     except Exception:
         return ""
+
+
+def _pick_primary_gpu(gpus: list[dict]) -> dict | None:
+    if not gpus:
+        return None
+    primary = max(gpus, key=lambda g: (g["util_pct"] > 0, g.get("vram_total_gb") or 0.0, g["util_pct"]))
+    primary["gpus_count"] = len(gpus)
+    return primary
+
+
+def _empty_gpu_dict(name: str = "GPU N/A", source: str = "none") -> dict:
+    return {
+        "available": False,
+        "source": source,
+        "name": name,
+        "util_pct": 0.0,
+        "mem_ctrl_pct": None,
+        "video_decode_pct": None,
+        "video_encode_pct": None,
+        "vram_used_gb": None,
+        "vram_total_gb": None,
+        "temp_c": None,
+        "power_w": None,
+        "power_limit_w": None,
+        "clock_gpu_mhz": None,
+        "clock_mem_mhz": None,
+        "clock_video_mhz": None,
+        "fan_pct": None,
+        "pstate": None,
+        "pcie_gen": None,
+        "pcie_width": None,
+        "pcie_label": None,
+        "throttles": [],
+        "gpus_count": 0,
+    }
+
+
+def _decode_nvml_throttles(pynvml_mod, reasons: int) -> list[str]:
+    flags = []
+    mapping = (
+        ("nvmlClocksEventReasonSwPowerCap", "Power Cap"),
+        ("nvmlClocksThrottleReasonSwPowerCap", "Power Cap"),
+        ("nvmlClocksEventReasonHwThermalSlowdown", "Thermal"),
+        ("nvmlClocksThrottleReasonHwThermalSlowdown", "Thermal"),
+        ("nvmlClocksEventReasonSwThermalSlowdown", "SW Thermal"),
+        ("nvmlClocksThrottleReasonSwThermalSlowdown", "SW Thermal"),
+        ("nvmlClocksEventReasonHwPowerBrakeSlowdown", "Power Brake"),
+        ("nvmlClocksThrottleReasonHwPowerBrakeSlowdown", "Power Brake"),
+    )
+    seen = set()
+    for attr, label in mapping:
+        mask = getattr(pynvml_mod, attr, 0)
+        if mask and (reasons & mask) and label not in seen:
+            seen.add(label)
+            flags.append(label)
+    return flags
+
+
+class NvmlReader:
+    """Zero-subprocess NVIDIA telemetry reader via nvidia-ml-py (pynvml)."""
+
+    def __init__(self) -> None:
+        self._mod = None
+        self._handles: list = []
+        self.available = False
+        try:
+            import pynvml  # type: ignore[import-not-found]
+
+            pynvml.nvmlInit()
+            count = pynvml.nvmlDeviceGetCount()
+            if count > 0:
+                self._mod = pynvml
+                self._handles = [pynvml.nvmlDeviceGetHandleByIndex(i) for i in range(count)]
+                self.available = True
+        except Exception:
+            self.available = False
+
+    def _safe(self, fn, default=None):
+        try:
+            return fn()
+        except Exception:
+            return default
+
+    def read(self) -> dict | None:
+        if not self.available or not self._mod:
+            return None
+        m = self._mod
+        gpus: list[dict] = []
+        for h in self._handles:
+            raw_name = self._safe(lambda: m.nvmlDeviceGetName(h), "NVIDIA GPU")
+            name = raw_name.decode("utf-8", errors="replace") if isinstance(raw_name, bytes) else str(raw_name)
+            util = self._safe(lambda: m.nvmlDeviceGetUtilizationRates(h))
+            mem = self._safe(lambda: m.nvmlDeviceGetMemoryInfo(h))
+            enc = self._safe(lambda: m.nvmlDeviceGetEncoderUtilization(h))
+            dec = self._safe(lambda: m.nvmlDeviceGetDecoderUtilization(h))
+            temp = self._safe(lambda: m.nvmlDeviceGetTemperature(h, m.NVML_TEMPERATURE_GPU))
+            power_mw = self._safe(lambda: m.nvmlDeviceGetPowerUsage(h))
+            limit_mw = self._safe(lambda: m.nvmlDeviceGetEnforcedPowerLimit(h))
+            clk_gpu = self._safe(lambda: m.nvmlDeviceGetClockInfo(h, m.NVML_CLOCK_GRAPHICS))
+            clk_mem = self._safe(lambda: m.nvmlDeviceGetClockInfo(h, m.NVML_CLOCK_MEM))
+            clk_vid = self._safe(lambda: m.nvmlDeviceGetClockInfo(h, m.NVML_CLOCK_VIDEO))
+            fan = self._safe(lambda: m.nvmlDeviceGetFanSpeed(h))
+            pstate_num = self._safe(lambda: m.nvmlDeviceGetPerformanceState(h))
+            pcie_gen = self._safe(lambda: m.nvmlDeviceGetCurrPcieLinkGeneration(h))
+            pcie_width = self._safe(lambda: m.nvmlDeviceGetCurrPcieLinkWidth(h))
+            throttle_mask = self._safe(lambda: m.nvmlDeviceGetCurrentClocksEventReasons(h))
+            if throttle_mask is None:
+                throttle_mask = self._safe(lambda: m.nvmlDeviceGetCurrentClocksThrottleReasons(h), 0)
+
+            pcie_label = None
+            if pcie_gen is not None and pcie_width is not None:
+                pcie_label = f"PCIe Gen{pcie_gen} x{pcie_width}"
+            elif pcie_width is not None:
+                pcie_label = f"PCIe x{pcie_width}"
+
+            gpus.append(
+                {
+                    "available": True,
+                    "source": "pynvml",
+                    "name": name,
+                    "util_pct": float(util.gpu) if util is not None else 0.0,
+                    "mem_ctrl_pct": float(util.memory) if util is not None else None,
+                    "video_encode_pct": float(enc[0]) if enc is not None else None,
+                    "video_decode_pct": float(dec[0]) if dec is not None else None,
+                    "vram_used_gb": round(mem.used / (1024**3), 2) if mem is not None else None,
+                    "vram_total_gb": round(mem.total / (1024**3), 2) if mem is not None else None,
+                    "temp_c": float(temp) if temp is not None else None,
+                    "power_w": round(power_mw / 1000.0, 1) if power_mw is not None else None,
+                    "power_limit_w": round(limit_mw / 1000.0, 0) if limit_mw is not None else None,
+                    "clock_gpu_mhz": int(clk_gpu) if clk_gpu is not None else None,
+                    "clock_mem_mhz": int(clk_mem) if clk_mem is not None else None,
+                    "clock_video_mhz": int(clk_vid) if clk_vid is not None else None,
+                    "fan_pct": float(fan) if fan is not None else None,
+                    "pstate": f"P{pstate_num}" if pstate_num is not None else None,
+                    "pcie_gen": int(pcie_gen) if pcie_gen is not None else None,
+                    "pcie_width": int(pcie_width) if pcie_width is not None else None,
+                    "pcie_label": pcie_label,
+                    "throttles": _decode_nvml_throttles(m, int(throttle_mask or 0)),
+                }
+            )
+        return _pick_primary_gpu(gpus)
+
+    def close(self) -> None:
+        if self.available and self._mod:
+            try:
+                self._mod.nvmlShutdown()
+            except Exception:
+                pass
+            self.available = False
 
 
 def _parse_nvidia_rows(out: str, fields: tuple[str, ...]) -> list[dict]:
@@ -160,6 +321,9 @@ def _parse_nvidia_rows(out: str, fields: tuple[str, ...]) -> list[dict]:
         mem_used = _parse_num(data.get("memory.used"))
         mem_total = _parse_num(data.get("memory.total"))
         util_gpu = _parse_num(data.get("utilization.gpu"))
+        util_mem = _parse_num(data.get("utilization.memory"))
+        pwr = _parse_num(data.get("power.draw"))
+        pwr_lim = _parse_num(data.get("power.limit"))
         pcie_gen = _parse_int(data.get("pcie.link.gen.current"))
         pcie_width = _parse_int(data.get("pcie.link.width.current"))
         pstate_raw = (data.get("pstate") or "").strip()
@@ -177,17 +341,14 @@ def _parse_nvidia_rows(out: str, fields: tuple[str, ...]) -> list[dict]:
                 "source": "nvidia-smi",
                 "name": data.get("name") or "NVIDIA GPU",
                 "util_pct": max(0.0, min(100.0, util_gpu if util_gpu is not None else 0.0)),
-                "mem_ctrl_pct": (
-                    max(0.0, min(100.0, _parse_num(data.get("utilization.memory"))))
-                    if _parse_num(data.get("utilization.memory")) is not None
-                    else None
-                ),
+                "mem_ctrl_pct": max(0.0, min(100.0, util_mem)) if util_mem is not None else None,
                 "video_decode_pct": None,
+                "video_encode_pct": None,
                 "vram_used_gb": round(mem_used / 1024.0, 2) if mem_used is not None else None,
                 "vram_total_gb": round(mem_total / 1024.0, 2) if mem_total is not None else None,
                 "temp_c": _parse_num(data.get("temperature.gpu")),
-                "power_w": round(_parse_num(data.get("power.draw")), 1) if _parse_num(data.get("power.draw")) is not None else None,
-                "power_limit_w": round(_parse_num(data.get("power.limit")), 0) if _parse_num(data.get("power.limit")) is not None else None,
+                "power_w": round(pwr, 1) if pwr is not None else None,
+                "power_limit_w": round(pwr_lim, 0) if pwr_lim is not None else None,
                 "clock_gpu_mhz": _parse_int(data.get("clocks.current.graphics")),
                 "clock_mem_mhz": _parse_int(data.get("clocks.current.memory")),
                 "clock_video_mhz": _parse_int(data.get("clocks.current.video")),
@@ -196,6 +357,7 @@ def _parse_nvidia_rows(out: str, fields: tuple[str, ...]) -> list[dict]:
                 "pcie_gen": pcie_gen,
                 "pcie_width": pcie_width,
                 "pcie_label": pcie_label,
+                "throttles": [],
             }
         )
     return parsed
@@ -219,14 +381,139 @@ def _read_nvidia_smi(exe: str, use_rich: bool = True) -> tuple[dict | None, bool
             if use_rich:
                 return _read_nvidia_smi(exe, use_rich=False)
             return None, False
-        # Pick primary GPU: prefer active utilization, break ties by largest VRAM (discrete over iGPU)
-        primary = max(gpus, key=lambda g: (g["util_pct"] > 0, g["vram_total_gb"] or 0.0, g["util_pct"]))
-        primary["gpus_count"] = len(gpus)
-        return primary, use_rich
+        return _pick_primary_gpu(gpus), use_rich
     except Exception:
         if use_rich:
             return _read_nvidia_smi(exe, use_rich=False)
         return None, False
+
+
+def _parse_typeperf_row(headers: list[str], values: list[str], cached_name: str) -> dict | None:
+    if len(headers) < 2 or len(values) < 2:
+        return None
+    sum_3d = 0.0
+    sum_vd = 0.0
+    sum_ve = 0.0
+    max_ded_bytes = 0.0
+    matched = False
+    for h, v in zip(headers[1:], values[1:]):
+        num = _parse_num(v)
+        if num is None:
+            continue
+        hl = h.lower()
+        if "engtype_3d" in hl:
+            sum_3d += num
+            matched = True
+        elif "engtype_videodecode" in hl:
+            sum_vd += num
+            matched = True
+        elif "engtype_videoencode" in hl:
+            sum_ve += num
+            matched = True
+        elif "dedicated usage" in hl:
+            if num > max_ded_bytes:
+                max_ded_bytes = num
+            matched = True
+    if not matched:
+        return None
+    util_3d = max(0.0, min(100.0, sum_3d))
+    util_vd = max(0.0, min(100.0, sum_vd))
+    util_ve = max(0.0, min(100.0, sum_ve))
+    gpu = _empty_gpu_dict(name=cached_name or "Windows GPU", source="typeperf")
+    gpu.update(
+        {
+            "available": True,
+            "util_pct": max(util_3d, util_vd, util_ve),
+            "video_decode_pct": round(util_vd, 1),
+            "video_encode_pct": round(util_ve, 1),
+            "vram_used_gb": round(max_ded_bytes / (1024**3), 2),
+            "gpus_count": 1,
+        }
+    )
+    return gpu
+
+
+class TypeperfGpuStream:
+    """Persistent typeperf.exe GPU reader for AMD/Intel/universal Windows 11 GPUs."""
+
+    def __init__(self, cached_name: str) -> None:
+        self._cached_name = cached_name
+        self._proc: subprocess.Popen | None = None
+        self._headers: list[str] = []
+        self._latest: dict | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.failed = False
+
+    def start(self) -> bool:
+        if sys.platform != "win32" or not shutil.which("typeperf"):
+            self.failed = True
+            return False
+        cmd = [
+            "typeperf",
+            r"\GPU Engine(*engtype_3D)\Utilization Percentage",
+            r"\GPU Engine(*engtype_VideoDecode)\Utilization Percentage",
+            r"\GPU Engine(*engtype_VideoEncode)\Utilization Percentage",
+            r"\GPU Adapter Memory(*)\Dedicated Usage",
+            "-si",
+            "2",
+        ]
+        try:
+            kwargs: dict = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.DEVNULL,
+                "text": True,
+                "errors": "replace",
+                "bufsize": 1,
+            }
+            if sys.platform == "win32":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            self._proc = subprocess.Popen(cmd, **kwargs)
+            self._thread = threading.Thread(target=self._reader_loop, daemon=True)
+            self._thread.start()
+            return True
+        except Exception:
+            self.failed = True
+            return False
+
+    def _reader_loop(self) -> None:
+        assert self._proc is not None and self._proc.stdout is not None
+        try:
+            for line in self._proc.stdout:
+                if self._stop.is_set():
+                    break
+                line = line.strip()
+                if not line or not line.startswith('"'):
+                    continue
+                row = next(csv.reader(io.StringIO(line)), [])
+                if not self._headers:
+                    self._headers = row
+                    continue
+                parsed = _parse_typeperf_row(self._headers, row, self._cached_name)
+                if parsed is not None:
+                    with self._lock:
+                        self._latest = parsed
+        except Exception:
+            pass
+        finally:
+            self.failed = True
+
+    def latest(self) -> dict | None:
+        with self._lock:
+            return dict(self._latest) if self._latest else None
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
 
 
 def _read_windows_gpu_counters(cached_name: str) -> dict | None:
@@ -254,49 +541,72 @@ def _read_windows_gpu_counters(cached_name: str) -> dict | None:
         util_3d = max(0.0, min(100.0, _parse_num(parts[0]) or 0.0))
         util_vd = max(0.0, min(100.0, _parse_num(parts[1]) or 0.0))
         mem_gb = max(0.0, _parse_num(parts[2]) or 0.0)
-        return {
-            "available": True,
-            "source": "win-counters",
-            "name": cached_name or "Windows GPU",
-            "util_pct": max(util_3d, util_vd),
-            "mem_ctrl_pct": None,
-            "video_decode_pct": util_vd if util_vd > 0 else 0.0,
-            "vram_used_gb": round(mem_gb, 2),
-            "vram_total_gb": None,
-            "temp_c": None,
-            "power_w": None,
-            "power_limit_w": None,
-            "clock_gpu_mhz": None,
-            "clock_mem_mhz": None,
-            "clock_video_mhz": None,
-            "fan_pct": None,
-            "pstate": None,
-            "pcie_gen": None,
-            "pcie_width": None,
-            "pcie_label": None,
-            "gpus_count": 1,
-        }
+        gpu = _empty_gpu_dict(name=cached_name or "Windows GPU", source="win-counters")
+        gpu.update(
+            {
+                "available": True,
+                "util_pct": max(util_3d, util_vd),
+                "video_decode_pct": round(util_vd, 1),
+                "vram_used_gb": round(mem_gb, 2),
+                "gpus_count": 1,
+            }
+        )
+        return gpu
     except Exception:
         return None
+
+
+def _compute_counter_deltas(curr_map: dict, prev_map: dict, dt: float) -> tuple[list[dict], dict]:
+    """Generic helper returning (per_item_rates, totals) for psutil perdisk/pernic dicts."""
+    items: list[dict] = []
+    totals = {"a": 0.0, "b": 0.0, "ops": 0.0}
+    for name, curr in curr_map.items():
+        prev = prev_map.get(name)
+        if prev is None:
+            continue
+        if hasattr(curr, "read_bytes"):
+            da = max(0.0, (curr.read_bytes - prev.read_bytes) / dt / (1024 * 1024))
+            db = max(0.0, (curr.write_bytes - prev.write_bytes) / dt / (1024 * 1024))
+            dops = max(0.0, ((curr.read_count - prev.read_count) + (curr.write_count - prev.write_count)) / dt)
+            items.append({"name": name, "read_mb_s": round(da, 2), "write_mb_s": round(db, 2), "iops": round(dops, 1)})
+        else:
+            da = max(0.0, (curr.bytes_recv - prev.bytes_recv) / dt / 1024.0)
+            db = max(0.0, (curr.bytes_sent - prev.bytes_sent) / dt / 1024.0)
+            dops = max(0.0, ((curr.packets_recv - prev.packets_recv) + (curr.packets_sent - prev.packets_sent)) / dt)
+            items.append({"name": name, "rx_kb_s": round(da, 1), "tx_kb_s": round(db, 1), "pps": round(dops, 1)})
+        totals["a"] += da
+        totals["b"] += db
+        totals["ops"] += dops
+    return items, totals
 
 
 class TelemetryCollector:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._client_event = threading.Event()
+        self._last_client_ts = time.monotonic()
 
         # Prime psutil counters
         psutil.cpu_percent(interval=None, percpu=True)
         self._last_time = time.monotonic()
-        self._last_disk = psutil.disk_io_counters()
-        self._last_net = psutil.net_io_counters()
+        self._last_disk_map = self._safe_disk_map()
+        self._last_net_map = self._safe_net_map()
         self._last_cpu_stats = psutil.cpu_stats()
 
-        self._nvidia_exe = _find_nvidia_smi()
+        self._nvml = NvmlReader()
+        self._nvidia_exe = None if self._nvml.available else _find_nvidia_smi()
         self._nvidia_rich_ok = True
-        self._cached_gpu_name = _detect_gpu_name_windows()
-        self._gpu_data: dict = {"available": False, "source": "none", "name": self._cached_gpu_name or "GPU N/A"}
+        self._cached_gpu_name = "" if (self._nvml.available or self._nvidia_exe) else _detect_gpu_name_windows()
+        self._typeperf: TypeperfGpuStream | None = None
+        if not self._nvml.available and not self._nvidia_exe and sys.platform == "win32":
+            tp = TypeperfGpuStream(self._cached_gpu_name)
+            if tp.start():
+                self._typeperf = tp
+
+        self._gpu_data: dict = _empty_gpu_dict(name=self._cached_gpu_name or "GPU N/A")
         self._top_procs: list[dict] = []
+        self._proc_io_prev: dict[int, tuple[int, int, float]] = {}
         self._snapshot: dict = self._build_fast_snapshot()
 
         self._threads = [
@@ -306,54 +616,137 @@ class TelemetryCollector:
         for t in self._threads:
             t.start()
 
+    @staticmethod
+    def _safe_disk_map() -> dict:
+        try:
+            return psutil.disk_io_counters(perdisk=True) or {}
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _safe_net_map() -> dict:
+        try:
+            return psutil.net_io_counters(pernic=True) or {}
+        except Exception:
+            return {}
+
+    def touch_client(self) -> None:
+        self._last_client_ts = time.monotonic()
+        self._client_event.set()
+
+    def _is_idle(self) -> bool:
+        return (time.monotonic() - self._last_client_ts) > IDLE_THRESHOLD_SEC
+
+    def _wait_or_wake(self, seconds: float) -> None:
+        self._client_event.wait(timeout=seconds)
+        self._client_event.clear()
+
     def stop(self) -> None:
         self._stop.set()
+        self._client_event.set()
+        self._nvml.close()
+        if self._typeperf:
+            self._typeperf.stop()
 
     def _gpu_loop(self) -> None:
         while not self._stop.is_set():
+            if self._is_idle():
+                self._wait_or_wake(4.0)
+                continue
+
             data = None
-            if self._nvidia_exe:
+            interval = 2.0
+            if self._nvml.available:
+                data = self._nvml.read()
+                interval = 0.75
+            elif self._nvidia_exe:
                 data, rich_ok = _read_nvidia_smi(self._nvidia_exe, use_rich=self._nvidia_rich_ok)
                 self._nvidia_rich_ok = rich_ok
-            if data is None and sys.platform == "win32":
+                interval = 1.25
+            elif self._typeperf and not self._typeperf.failed:
+                data = self._typeperf.latest()
+                interval = 1.25
+            elif sys.platform == "win32":
                 data = _read_windows_gpu_counters(self._cached_gpu_name)
+                interval = 2.5
+
             if data is not None:
                 with self._lock:
                     self._gpu_data = data
-            self._stop.wait(1.25 if self._nvidia_exe else 2.5)
+            self._stop.wait(interval)
 
     def _proc_loop(self) -> None:
-        # Prime per-process CPU% once
         logical_cpus = max(1, psutil.cpu_count(logical=True) or 1)
+        now0 = time.monotonic()
         for p in psutil.process_iter(["pid", "name"]):
             try:
                 p.cpu_percent(None)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                if hasattr(p, "io_counters"):
+                    ioc = p.io_counters()
+                    self._proc_io_prev[p.pid] = (ioc.read_bytes, ioc.write_bytes, now0)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                 pass
         self._stop.wait(0.8)
 
         while not self._stop.is_set():
+            if self._is_idle():
+                self._wait_or_wake(4.0)
+                continue
+
+            now = time.monotonic()
+            seen_pids: set[int] = set()
             rows = []
-            for p in psutil.process_iter(["pid", "name", "memory_info"]):
+            for p in psutil.process_iter(["pid", "name", "memory_info", "num_threads"]):
                 try:
+                    pid = p.info["pid"]
+                    seen_pids.add(pid)
                     name = (p.info.get("name") or "").strip()
                     if not name or name.lower() in ("system idle process", "idle"):
                         continue
-                    cpu_raw = p.cpu_percent(None)
-                    cpu_norm = min(100.0, cpu_raw / logical_cpus)
+                    cpu_norm = min(100.0, p.cpu_percent(None) / logical_cpus)
                     mem_info = p.info.get("memory_info")
-                    mem_mb = round((mem_info.rss / (1024 * 1024)), 0) if mem_info else 0
+                    mem_mb = int(round(mem_info.rss / (1024 * 1024))) if mem_info else 0
+                    threads = int(p.info.get("num_threads") or 0)
+
+                    io_r_kb = io_w_kb = 0.0
+                    try:
+                        ioc = p.io_counters()
+                        prev = self._proc_io_prev.get(pid)
+                        self._proc_io_prev[pid] = (ioc.read_bytes, ioc.write_bytes, now)
+                        if prev is not None and now > prev[2]:
+                            dt_p = now - prev[2]
+                            io_r_kb = max(0.0, (ioc.read_bytes - prev[0]) / dt_p / 1024.0)
+                            io_w_kb = max(0.0, (ioc.write_bytes - prev[1]) / dt_p / 1024.0)
+                    except (psutil.AccessDenied, psutil.NoSuchProcess, AttributeError, OSError):
+                        pass
+
                     rows.append(
                         {
-                            "pid": p.info["pid"],
+                            "pid": pid,
                             "name": name,
                             "cpu_pct": round(cpu_norm, 1),
-                            "mem_mb": int(mem_mb),
+                            "mem_mb": mem_mb,
+                            "threads": threads,
+                            "io_read_kb_s": round(io_r_kb, 1),
+                            "io_write_kb_s": round(io_w_kb, 1),
                         }
                     )
                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                     continue
-            rows.sort(key=lambda r: (r["cpu_pct"], r["mem_mb"]), reverse=True)
+
+            # Prune exited PIDs to keep memory flat
+            stale = [pid for pid in self._proc_io_prev if pid not in seen_pids]
+            for pid in stale:
+                del self._proc_io_prev[pid]
+
+            # Rank by CPU + meaningful disk I/O bursts so I/O-heavy apps also surface
+            rows.sort(
+                key=lambda r: (
+                    r["cpu_pct"] + min(15.0, (r["io_read_kb_s"] + r["io_write_kb_s"]) / 512.0),
+                    r["mem_mb"],
+                ),
+                reverse=True,
+            )
             with self._lock:
                 self._top_procs = rows[:6]
             self._stop.wait(1.8)
@@ -369,30 +762,22 @@ class TelemetryCollector:
         cpu_ghz = round(freq.current / 1000.0, 2) if freq and freq.current else None
 
         stats = psutil.cpu_stats()
-        irq_per_s = max(0, int((stats.interrupts - self._last_cpu_stats.interrupts) / dt))
-        ctx_per_s = max(0, int((stats.ctx_switches - self._last_cpu_stats.ctx_switches) / dt))
-        sys_per_s = max(0, int((stats.syscalls - self._last_cpu_stats.syscalls) / dt))
+        irq_per_s = max(0, int((getattr(stats, "interrupts", 0) - getattr(self._last_cpu_stats, "interrupts", 0)) / dt))
+        ctx_per_s = max(0, int((getattr(stats, "ctx_switches", 0) - getattr(self._last_cpu_stats, "ctx_switches", 0)) / dt))
+        sys_per_s = max(0, int((getattr(stats, "syscalls", 0) - getattr(self._last_cpu_stats, "syscalls", 0)) / dt))
         self._last_cpu_stats = stats
 
         vm = psutil.virtual_memory()
 
-        disk = psutil.disk_io_counters()
-        read_mb_s = write_mb_s = read_iops = write_iops = 0.0
-        if disk and self._last_disk:
-            read_mb_s = max(0.0, (disk.read_bytes - self._last_disk.read_bytes) / dt / (1024 * 1024))
-            write_mb_s = max(0.0, (disk.write_bytes - self._last_disk.write_bytes) / dt / (1024 * 1024))
-            read_iops = max(0.0, (disk.read_count - self._last_disk.read_count) / dt)
-            write_iops = max(0.0, (disk.write_count - self._last_disk.write_count) / dt)
-        self._last_disk = disk
+        curr_disks = self._safe_disk_map()
+        disk_items, disk_tot = _compute_counter_deltas(curr_disks, self._last_disk_map, dt)
+        disk_items.sort(key=lambda x: x["read_mb_s"] + x["write_mb_s"], reverse=True)
+        self._last_disk_map = curr_disks
 
-        net = psutil.net_io_counters()
-        rx_kb_s = tx_kb_s = rx_pps = tx_pps = 0.0
-        if net and self._last_net:
-            rx_kb_s = max(0.0, (net.bytes_recv - self._last_net.bytes_recv) / dt / 1024.0)
-            tx_kb_s = max(0.0, (net.bytes_sent - self._last_net.bytes_sent) / dt / 1024.0)
-            rx_pps = max(0.0, (net.packets_recv - self._last_net.packets_recv) / dt)
-            tx_pps = max(0.0, (net.packets_sent - self._last_net.packets_sent) / dt)
-        self._last_net = net
+        curr_nets = self._safe_net_map()
+        net_items, net_tot = _compute_counter_deltas(curr_nets, self._last_net_map, dt)
+        net_items.sort(key=lambda x: x["rx_kb_s"] + x["tx_kb_s"], reverse=True)
+        self._last_net_map = curr_nets
 
         with self._lock:
             gpu = dict(self._gpu_data)
@@ -417,20 +802,23 @@ class TelemetryCollector:
                 "total_gb": round(vm.total / (1024**3), 2),
             },
             "disk": {
-                "read_mb_s": round(read_mb_s, 2),
-                "write_mb_s": round(write_mb_s, 2),
-                "iops": round(read_iops + write_iops, 1),
+                "read_mb_s": round(disk_tot["a"], 2),
+                "write_mb_s": round(disk_tot["b"], 2),
+                "iops": round(disk_tot["ops"], 1),
+                "devices": disk_items[:6],
             },
             "net": {
-                "rx_kb_s": round(rx_kb_s, 1),
-                "tx_kb_s": round(tx_kb_s, 1),
-                "pps": round(rx_pps + tx_pps, 1),
+                "rx_kb_s": round(net_tot["a"], 1),
+                "tx_kb_s": round(net_tot["b"], 1),
+                "pps": round(net_tot["ops"], 1),
+                "interfaces": net_items[:6],
             },
             "gpu": gpu,
             "processes": procs,
         }
 
     def snapshot(self) -> dict:
+        self.touch_client()
         with self._lock:
             if time.monotonic() - self._last_time < 0.35 and self._snapshot:
                 return self._snapshot
@@ -442,8 +830,9 @@ class TelemetryCollector:
 
 def make_handler(collector: TelemetryCollector):
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, format: str, *args) -> None:
-            # Keep terminal quiet and readable
             return
 
         def _send_bytes(self, code: int, body: bytes, content_type: str) -> None:
@@ -463,13 +852,43 @@ def make_handler(collector: TelemetryCollector):
                 ctype = mimetypes.guess_type(str(HTML_FILE))[0] or "text/html"
                 self._send_bytes(200, HTML_FILE.read_bytes(), f"{ctype}; charset=utf-8")
                 return
+
+            if path.startswith("/") and path[1:] in STATIC_ALLOWLIST:
+                asset = BASE_DIR / path[1:]
+                if asset.is_file():
+                    ctype = mimetypes.guess_type(str(asset))[0] or "text/css"
+                    self._send_bytes(200, asset.read_bytes(), f"{ctype}; charset=utf-8")
+                    return
+
             if path == "/api/metrics":
                 payload = json.dumps(collector.snapshot()).encode("utf-8")
                 self._send_bytes(200, payload, "application/json; charset=utf-8")
                 return
+
+            if path == "/api/stream":
+                self.close_connection = True
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    while not collector._stop.is_set():
+                        snap = collector.snapshot()
+                        msg = f"data: {json.dumps(snap)}\n\n".encode("utf-8")
+                        self.wfile.write(msg)
+                        self.wfile.flush()
+                        time.sleep(STREAM_INTERVAL_SEC)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
+                return
+
             if path == "/api/health":
+                collector.touch_client()
                 self._send_bytes(200, b'{"ok":true}', "application/json; charset=utf-8")
                 return
+
             self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
 
     return Handler
@@ -484,14 +903,21 @@ def main() -> None:
     collector = TelemetryCollector()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(collector))
     url = f"http://127.0.0.1:{args.port}/"
+    gpu_backend = (
+        "pynvml (direct C-API)"
+        if collector._nvml.available
+        else ("nvidia-smi" if collector._nvidia_exe else ("typeperf stream" if collector._typeperf else "win-counters / none"))
+    )
 
-    print("=" * 60)
+    print("=" * 64)
     print(" Live PC Architecture Flow — Windows 11 Telemetry Server")
-    print("=" * 60)
+    print("=" * 64)
     print(f" URL (localhost only): {url}")
-    print(f" Metrics API:          {url}api/metrics")
+    print(f" Stream API (SSE):     {url}api/stream")
+    print(f" JSON API:             {url}api/metrics")
+    print(f" GPU backend:          {gpu_backend}")
     print(" Press Ctrl+C to stop.")
-    print("=" * 60)
+    print("=" * 64)
 
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

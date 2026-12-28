@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+import types
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+def _ensure_psutil_stub():
+    if "psutil" in sys.modules:
+        return
+    fake = types.ModuleType("psutil")
+    fake.NoSuchProcess = type("NoSuchProcess", (Exception,), {})
+    fake.AccessDenied = type("AccessDenied", (Exception,), {})
+    fake.ZombieProcess = type("ZombieProcess", (Exception,), {})
+    cnt = {"i": 0}
+    fake.cpu_percent = lambda interval=None, percpu=False: [12.5, 44.0, 8.0, 61.2] if percpu else 31.4
+    fake.cpu_count = lambda logical=True: 4
+    fake.cpu_freq = lambda: SimpleNamespace(current=3950.0)
+
+    def cpu_stats():
+        cnt["i"] += 1
+        return SimpleNamespace(
+            interrupts=10000 + cnt["i"] * 4200,
+            ctx_switches=50000 + cnt["i"] * 25000,
+            syscalls=90000 + cnt["i"] * 60000,
+        )
+
+    fake.cpu_stats = cpu_stats
+    fake.virtual_memory = lambda: SimpleNamespace(percent=52.0, total=32 * (1024**3), available=15 * (1024**3))
+    fake.disk_io_counters = lambda perdisk=False: {
+        "NVMe0": SimpleNamespace(
+            read_bytes=1024 * 1024 * 10 * cnt["i"],
+            write_bytes=1024 * 1024 * 2 * cnt["i"],
+            read_count=100 * cnt["i"],
+            write_count=20 * cnt["i"],
+        ),
+        "SSD1": SimpleNamespace(
+            read_bytes=1024 * 1024 * cnt["i"],
+            write_bytes=0,
+            read_count=5 * cnt["i"],
+            write_count=0,
+        ),
+    } if perdisk else None
+    fake.net_io_counters = lambda pernic=False: {
+        "Ethernet": SimpleNamespace(
+            bytes_recv=1024 * 600 * cnt["i"],
+            bytes_sent=1024 * 120 * cnt["i"],
+            packets_recv=400 * cnt["i"],
+            packets_sent=150 * cnt["i"],
+        ),
+    } if pernic else None
+
+    class FakeProc:
+        def __init__(self, pid, name, cpu, rss, threads, rb, wb):
+            self.pid = pid
+            self.info = {
+                "pid": pid,
+                "name": name,
+                "memory_info": SimpleNamespace(rss=rss),
+                "num_threads": threads,
+            }
+            self._cpu = cpu
+            self._rb = rb
+            self._wb = wb
+
+        def cpu_percent(self, _):
+            return self._cpu
+
+        def io_counters(self):
+            cnt["i"] += 0
+            return SimpleNamespace(read_bytes=self._rb, write_bytes=self._wb)
+
+    fake.process_iter = lambda attrs: [
+        FakeProc(100, "chrome.exe", 64.0, 900 * 1024 * 1024, 28, 1024 * 500, 1024 * 50),
+        FakeProc(200, "Code.exe", 20.0, 500 * 1024 * 1024, 16, 1024 * 100, 1024 * 20),
+        FakeProc(0, "System Idle Process", 300.0, 0, 4, 0, 0),
+    ]
+    sys.modules["psutil"] = fake
+
+
+_ensure_psutil_stub()
+import win11_collector as wc  # noqa: E402
+
+
+def test_parse_nvidia_rtx_4060_ti():
+    row = "NVIDIA GeForce RTX 4060 Ti, 48, 31, 3584, 8188, 56, 98.4, 160.0, 2535, 9001, 1950, 0, P0, 4, 8"
+    parsed = wc._parse_nvidia_rows(row, wc.NVIDIA_RICH_FIELDS)
+    assert len(parsed) == 1
+    g = parsed[0]
+    assert g["name"] == "NVIDIA GeForce RTX 4060 Ti"
+    assert g["pcie_label"] == "PCIe Gen4 x8"
+    assert g["mem_ctrl_pct"] == 31.0
+    assert g["fan_pct"] == 0.0
+    assert g["power_w"] == 98.4
+    assert g["power_limit_w"] == 160.0
+    assert g["clock_gpu_mhz"] == 2535
+    assert g["clock_video_mhz"] == 1950
+    assert g["pstate"] == "P0"
+
+
+def test_pick_primary_multi_gpu_prefers_discrete():
+    multi = (
+        "NVIDIA T400 4GB, 0, 0, 120, 4096, 40, 10.0, 30.0, 300, 405, 540, 30, P8, 3, 16\n"
+        "NVIDIA GeForce RTX 4060 Ti, 0, 1, 512, 8188, 38, 12.1, 160.0, 210, 405, 540, 0, P8, 1, 8"
+    )
+    rows = wc._parse_nvidia_rows(multi, wc.NVIDIA_RICH_FIELDS)
+    primary = wc._pick_primary_gpu(rows)
+    assert primary is not None
+    assert primary["name"] == "NVIDIA GeForce RTX 4060 Ti"
+    assert primary["gpus_count"] == 2
+
+
+def test_parse_nvidia_handles_not_supported_and_na():
+    row = "GeForce GTX 1060 6GB, 15, [Not Supported], 1024, 6144, 49, [N/A], [N/A], 1506, 4004, [N/A], [N/A], P0, 3, 16"
+    g = wc._parse_nvidia_rows(row, wc.NVIDIA_RICH_FIELDS)[0]
+    assert g["mem_ctrl_pct"] is None
+    assert g["power_w"] is None
+    assert g["fan_pct"] is None
+    assert g["pcie_label"] == "PCIe Gen3 x16"
+
+
+def test_parse_typeperf_row_amd_intel():
+    headers = [
+        "(PDH-CSV 4.0)",
+        r"\\PC\GPU Engine(pid_1_engtype_3D)\Utilization Percentage",
+        r"\\PC\GPU Engine(pid_2_engtype_VideoDecode)\Utilization Percentage",
+        r"\\PC\GPU Engine(pid_3_engtype_VideoEncode)\Utilization Percentage",
+        r"\\PC\GPU Adapter Memory(luid_0)\Dedicated Usage",
+    ]
+    values = ["12/28/2026 15:00:00.000", "24.5", "18.2", "5.0", str(2 * 1024**3)]
+    g = wc._parse_typeperf_row(headers, values, "AMD Radeon RX 7600")
+    assert g is not None
+    assert g["source"] == "typeperf"
+    assert g["util_pct"] == 24.5
+    assert g["video_decode_pct"] == 18.2
+    assert g["video_encode_pct"] == 5.0
+    assert g["vram_used_gb"] == 2.0
+
+
+def test_nvml_throttle_decoder():
+    class FakeNvml:
+        nvmlClocksEventReasonSwPowerCap = 0x4
+        nvmlClocksEventReasonHwThermalSlowdown = 0x40
+
+    flags = wc._decode_nvml_throttles(FakeNvml, 0x4 | 0x40)
+    assert "Power Cap" in flags
+    assert "Thermal" in flags
+
+
+def test_http_endpoints_and_sse_stream():
+    col = wc.TelemetryCollector()
+    srv = wc.ThreadingHTTPServer(("127.0.0.1", 0), wc.make_handler(col))
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        time.sleep(0.9)
+        html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read().decode()
+        assert "Live PC Architecture Flow" in html
+
+        css = urllib.request.urlopen(f"http://127.0.0.1:{port}/offline.css", timeout=2).read().decode()
+        assert ".board-grid" in css or ".hidden" in css
+
+        health = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2).read().decode())
+        assert health["ok"] is True
+
+        snap = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/metrics", timeout=2).read().decode())
+        assert snap["cpu"]["core_count"] == 4
+        assert len(snap["disk"]["devices"]) == 2
+        assert len(snap["net"]["interfaces"]) == 1
+        assert snap["processes"][0]["name"] == "chrome.exe"
+        assert "threads" in snap["processes"][0]
+        assert "io_read_kb_s" in snap["processes"][0]
+
+        # SSE stream returns valid `data: {...}` line immediately
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stream", timeout=3) as resp:
+            first_line = resp.readline().decode("utf-8").strip()
+            assert first_line.startswith("data: ")
+            payload = json.loads(first_line[6:])
+            assert "cpu" in payload and "gpu" in payload
+    finally:
+        col.stop()
+        srv.shutdown()
+        srv.server_close()

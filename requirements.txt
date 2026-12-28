@@ -1,1 +1,3 @@
 psutil>=5.9
+# Optional (recommended for NVIDIA GPUs like RTX 4060 Ti — zero-subprocess C-API):
+# nvidia-ml-py>=12.535

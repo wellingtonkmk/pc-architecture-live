@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: python -m pip install psutil pytest
+
+      - name: Python syntax check
+        run: python -m py_compile win11_collector.py tests/test_collector.py
+
+      - name: Run collector unit & SSE tests
+        run: pytest -v
+
+      - name: Check inline JavaScript syntax
+        run: |
+          python - <<'PY'
+          import re, subprocess, sys, tempfile
+          html = open("pc_architecture_live.html", encoding="utf-8").read()
+          m = re.search(r"<script>(.*)</script>", html, re.S)
+          assert m, "No inline script found"
+          with tempfile.NamedTemporaryFile(suffix=".js", mode="w", encoding="utf-8") as f:
+              f.write(m.group(1))
+              f.flush()
+              r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
+              print(r.stderr)
+              sys.exit(r.returncode)
+          PY
