@@ -595,6 +595,97 @@ def _compute_counter_deltas(curr_map: dict, prev_map: dict, dt: float) -> tuple[
     return items, totals
 
 
+def _parse_windows_specs_json(raw_json: str) -> dict:
+    """Parse combined CIM hardware spec JSON into normalized frontend dict."""
+    empty = {
+        "available": False,
+        "cpu_name": None,
+        "board_name": None,
+        "ram_sticks": [],
+        "ram_speed_mts": None,
+        "ram_channel_mode": None,
+        "disks": [],
+    }
+    if not raw_json or not raw_json.strip():
+        return empty
+    try:
+        data = json.loads(raw_json)
+    except Exception:
+        return empty
+
+    cpu_name = (data.get("cpu") or "").strip() or None
+    board_name = " ".join(str(data.get("board") or "").split()) or None
+
+    raw_mem = data.get("mem") or []
+    if isinstance(raw_mem, dict):
+        raw_mem = [raw_mem]
+    sticks = []
+    speeds = []
+    for m in raw_mem:
+        cap = _parse_num(str(m.get("cap") or ""))
+        spd = _parse_int(str(m.get("spd") or ""))
+        if spd and spd > 0:
+            speeds.append(spd)
+        sticks.append(
+            {
+                "slot": str(m.get("slot") or "").strip() or "DIMM",
+                "gb": round(cap / (1024**3), 0) if cap else None,
+                "mts": spd,
+            }
+        )
+    channel_mode = "Dual-Channel" if len(sticks) >= 2 else ("Single-Channel" if len(sticks) == 1 else None)
+    if len(sticks) >= 4:
+        channel_mode = "Dual-Channel (4 DIMMs)"
+
+    raw_disks = data.get("disks") or []
+    if isinstance(raw_disks, dict):
+        raw_disks = [raw_disks]
+    disks = []
+    for dk in raw_disks:
+        sz = _parse_num(str(dk.get("size") or ""))
+        disks.append(
+            {
+                "name": str(dk.get("name") or "").strip() or "Drive",
+                "bus": str(dk.get("bus") or "").strip() or None,
+                "media": str(dk.get("media") or "").strip() or None,
+                "gb": round(sz / (1024**3), 0) if sz else None,
+            }
+        )
+
+    return {
+        "available": bool(cpu_name or board_name or sticks or disks),
+        "cpu_name": cpu_name,
+        "board_name": board_name,
+        "ram_sticks": sticks[:8],
+        "ram_speed_mts": max(speeds) if speeds else None,
+        "ram_channel_mode": channel_mode,
+        "disks": disks[:6],
+    }
+
+
+def _detect_windows_specs() -> dict:
+    if sys.platform != "win32":
+        return _parse_windows_specs_json("")
+    ps_script = (
+        "$cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name); "
+        "$bb = Get-CimInstance Win32_BaseBoard | Select-Object -First 1; "
+        "$board = ($bb.Manufacturer + ' ' + $bb.Product).Trim(); "
+        "$mem = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { "
+        "@{ slot=$_.DeviceLocator; cap=$_.Capacity; spd=$(if($_.ConfiguredClockSpeed){$_.ConfiguredClockSpeed}else{$_.Speed}) } }); "
+        "$disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object { "
+        "@{ name=$_.FriendlyName; bus=[string]$_.BusType; media=[string]$_.MediaType; size=$_.Size } }); "
+        "@{ cpu=$cpu; board=$board; mem=$mem; disks=$disks } | ConvertTo-Json -Depth 4 -Compress"
+    )
+    try:
+        out = _run_hidden(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            timeout=6.0,
+        )
+        return _parse_windows_specs_json(out)
+    except Exception:
+        return _parse_windows_specs_json("")
+
+
 class TelemetryCollector:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -619,17 +710,26 @@ class TelemetryCollector:
             if tp.start():
                 self._typeperf = tp
 
+        self._specs: dict = _parse_windows_specs_json("")
         self._gpu_data: dict = _empty_gpu_dict(name=self._cached_gpu_name or "GPU N/A")
         self._top_procs: list[dict] = []
         self._proc_io_prev: dict[int, tuple[int, int, float]] = {}
         self._snapshot: dict = self._build_fast_snapshot()
 
         self._threads = [
+            threading.Thread(target=self._specs_once, daemon=True),
             threading.Thread(target=self._gpu_loop, daemon=True),
             threading.Thread(target=self._proc_loop, daemon=True),
         ]
         for t in self._threads:
             t.start()
+
+    def _specs_once(self) -> None:
+        if sys.platform != "win32":
+            return
+        specs = _detect_windows_specs()
+        with self._lock:
+            self._specs = specs
 
     @staticmethod
     def _safe_disk_map() -> dict:
@@ -797,11 +897,13 @@ class TelemetryCollector:
         with self._lock:
             gpu = dict(self._gpu_data)
             procs = list(self._top_procs)
+            specs = dict(self._specs)
 
         return {
             "ts": time.time(),
             "platform": sys.platform,
             "hostname": os.environ.get("COMPUTERNAME") or (os.uname().nodename if hasattr(os, "uname") else "Windows-PC"),
+            "specs": specs,
             "cpu": {
                 "overall_pct": cpu_pct,
                 "per_core": per_core,

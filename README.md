@@ -159,11 +159,31 @@ High-speed NVMe SSDs and 2.5GbE/10GbE NICs do **not** ask the CPU to copy every 
 - **`Auto: ON/OFF`**: Toggle continuous step cycling.
 - **`Reset Ring`**: Resets pointers back to Step 1.
 
+### 5. GPU Internals — Command Processor, SMs, L2, GDDR6 & Media Engines
+
+Models the internal silicon layout of a modern GPU (tailored for **NVIDIA Ada Lovelace / RTX 4060 Ti** and compatible with AMD/Intel/Simulation mode):
+
+- **Host / Command Processor → GigaThread Scheduler:** Parses DirectX 12 / Vulkan / CUDA pushbuffers over the PCIe BAR and dispatches parallel warps across open SMs.
+- **SM Array (`CUDA` / `Tensor` / `RT Cores`):** Highlights active shader blocks live based on GPU utilization (`FP32/INT` CUDA, `FP16/FP8` Tensor for DLSS/AI, `BVH Ray` RT Cores).
+- **Unified GPU L2 Cache:** 32 MB on Ada Lovelace — dramatically reduces off-chip GDDR6 bandwidth pressure.
+- **GDDR6 Memory Controller & VRAM:** Displays live `MemCtrl %`, VRAM pressure warning (`≥85%` amber, `≥94%` red risk of spilling to DDR5 over PCIe), and fan speed (including Zero-RPM `0%`).
+- **Fixed-function Media & Display Engines:** **`NVENC`**, **`NVDEC`**, and **Display Engine** run separately from shaders so recording/streaming/4K decode barely touch gaming FPS.
+
+**Interactive buttons to try:** **`Stress SMs`**, **`Encode Video`**, and **`Sim 92% VRAM`**.
+
+---
+
+## Guided Walkthrough & 60s Record / Replay
+
+- **`Walkthrough` (`Trace One Event`):** Pick **`Load Game Texture`**, **`Receive Net Packet`**, or **`Mouse Click IRQ`** and step **`Prev` / `Next`** to automatically jump across **`Diagram` → `Motherboard` → `Deep Dive`** with step-by-step narration.
+- **`● Record` (60s Capture + Export):** Captures up to 60 1-second snapshots in either **Live PC** or **Simulation** mode. Once stopped, scrub the timeline slider to inspect correlated CPU/RAM/GPU/Disk/Network bursts and export **`Export JSON`** or **`Export CSV`**.
+
 ---
 
 ## Motherboard Layout Mode Quick Reference
 
 In **`Layout: Motherboard`**, you can see **why** slot choice matters on a real ATX board:
+- **Auto-detected Windows 11 specs:** At startup (one-shot CIM query, zero ongoing overhead), the collector reads your real **motherboard model**, **CPU name**, **RAM sticks/slots/MT/s/channel mode (`Single-Channel` vs. `Dual-Channel`)**, and **NVMe/SSD drive names** and updates the schematic labels automatically.
 - **Dual-Channel DDR5:** Installing sticks in **`A2 ★` + `B2 ★`** enables full **128-bit interleaved bandwidth** across `CH-A` and `CH-B` (daisy-chained under `CH-A`).
 - **CPU-Direct slots (`M.2_1` & `PCIe Slot 1`):** Wired straight into the CPU's **PCIe Root Complex** for minimum latency. The 16 lane pins inside `PCIe Slot 1` dynamically light up to match your live GPU's negotiated width (e.g., **8/16 pins lit** on an RTX 4060 Ti).
 - **Chipset-routed slots (`M.2_2`, `PCIe x4`, `SATA 1–4`, `2.5GbE NIC`, `USB 3.2 / Audio`):** Multiplexed by the **PCH Chipset** and share the upstream **`DMI 4.0 x8`** link to the CPU and RAM.
@@ -177,7 +197,7 @@ In **`Layout: Motherboard`**, you can see **why** slot choice matters on a real 
 |---|---|---|
 | **OS Scheduler** | Top 6 active Windows processes (`pid`, `name`, `cpu_pct`, `mem_mb`, `threads`, `io_read_kb_s`, `io_write_kb_s`). | Click any process pill to inspect it in the right panel. |
 | **CPU** | Overall & per-core %, GHz clock, `interrupts/s`, `ctx_switches/s`, `syscalls/s`. | Auto-adapts grid up to 12 tiles/clusters for high-thread CPUs. |
-| **RAM** | Used / total GB & utilization %. | Drives Dual-Channel DIMM intensity in Motherboard mode. |
+| **RAM** | Used / total GB, utilization %, plus startup slot/MT/s/channel-mode detection. | Drives Dual-Channel DIMM intensity in Motherboard mode. |
 | **Disk / NVMe** | Total & per-drive Read/Write MB/s and IOPS. | Use the dropdown inside the NVMe card to pin a single drive. |
 | **Network (NIC)** | Total & per-interface RX/TX KB/s (or MB/s) and packets/s. | Use the dropdown inside the NIC card to pin Wi-Fi vs. Ethernet. |
 | **GPU — NVIDIA** | Priority 1: **`pynvml` (`nvidia-ml-py`)** direct C-API (<1 ms, zero subprocess). Priority 2: **`nvidia-smi`** (rich → basic 5-field fallback, multi-GPU aware). | Core %, MemCtrl %, VRAM (warning ≥85% / critical ≥94%), °C, W / limit, clocks, **NVENC/NVDEC**, throttle flags, fan % (Zero-RPM `0%`), P-state (`P0`/`P8`), and live **`PCIe Gen/Width` + `pcie_max_gb_s`**. |
@@ -202,7 +222,7 @@ The collector binds strictly to **`127.0.0.1`** (localhost only) so nothing on y
 | `/` or `/pc_architecture_live.html` | Serves the visualizer UI |
 | `/offline.css` | Offline fallback stylesheet (allowlisted) |
 | `/api/stream` | Server-Sent Events live telemetry push (`Connection: close`) |
-| `/api/metrics` | Latest telemetry snapshot JSON (cached 0.35 s) |
+| `/api/metrics` | Latest telemetry snapshot JSON (includes `specs`, cached 0.35 s) |
 | `/api/health` | Simple `{"ok": true}` health check |
 
 ---
@@ -211,14 +231,16 @@ The collector binds strictly to **`127.0.0.1`** (localhost only) so nothing on y
 
 ```text
 pc-architecture-live/
-├── pc_architecture_live.html   # Single-file UI: Diagram, Motherboard & 4 Deep Dive labs
-├── win11_collector.py          # Localhost telemetry server (pynvml / nvidia-smi / typeperf / psutil)
+├── pc_architecture_live.html   # Single-file UI: Diagram, Motherboard, 5 Deep Dive labs, Walkthrough & Replay
+├── win11_collector.py          # Localhost telemetry server (pynvml / nvidia-smi / typeperf / psutil / specs)
 ├── offline.css                 # Minimal fallback stylesheet for offline Windows 11 use
 ├── start_visualizer.bat        # One-click Windows 11 launcher
 ├── requirements.txt            # psutil + optional nvidia-ml-py note
+├── scripts/
+│   └── verify.py               # Single-command verifier (py_compile, pytest, DOM IDs, SVG XML, node --check)
 ├── tests/
-│   └── test_collector.py       # Pytest suite (RTX 4060 Ti, PCIe math, multi-GPU, typeperf, SSE)
-└── .github/workflows/ci.yml    # CI: py_compile, pytest, and node --check on inline JS
+│   └── test_collector.py       # Pytest suite (RTX 4060 Ti, PCIe math, specs, multi-GPU, typeperf, SSE)
+└── .github/workflows/ci.yml    # CI on main & dev running scripts/verify.py
 ```
 
 ---
@@ -226,11 +248,10 @@ pc-architecture-live/
 ## Testing & CI
 
 ```bash
-python -m py_compile win11_collector.py tests/test_collector.py
-pytest -v
+python scripts/verify.py
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs Python syntax checks, `pytest`, and `node --check` on the inline JavaScript on every push and pull request.
+GitHub Actions (`.github/workflows/ci.yml`) runs `scripts/verify.py` (Python syntax checks, `pytest`, inline SVG XML check, JS DOM-ID integrity, and `node --check`) on every push to `main` or `dev` and on every pull request.
 
 ## Troubleshooting
 

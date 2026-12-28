@@ -147,8 +147,8 @@
     </header>
 
     <!-- Workload launcher strip -->
-    <section aria-label="Trigger workloads" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2.5">
-      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+    <section aria-label="Trigger workloads" class="flex flex-wrap items-center justify-between gap-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2.5">
+      <div class="flex flex-wrap items-center gap-2 min-w-0">
         <span class="text-xs font-medium text-[var(--muted-foreground)] shrink-0 mr-1">Trigger job:</span>
         <button data-workload="game" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-draw"></span>Game Frame</button>
         <button data-workload="load" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-dma"></span>Load File (SSD)</button>
@@ -163,6 +163,44 @@
         <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-draw"></span>GPU</span>
         <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-dma"></span>DMA</span>
         <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-irq"></span>IRQ</span>
+        <button id="btn-walkthrough" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer font-medium">Walkthrough</button>
+        <button id="btn-record" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--error)] text-[var(--foreground)] cursor-pointer font-medium">● Record</button>
+      </div>
+    </section>
+
+    <!-- Guided Cross-View Walkthrough Bar -->
+    <section id="walkthrough-bar" class="hidden bg-[var(--card)] border border-[var(--primary)] rounded-lg px-3 py-2.5 space-y-2 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-semibold text-[var(--primary)] mr-1">Trace One Event:</span>
+          <button type="button" data-wt="texture" class="mobo-filter is-active px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">Load Game Texture</button>
+          <button type="button" data-wt="packet" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">Receive Net Packet</button>
+          <button type="button" data-wt="mouse" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">Mouse Click IRQ</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="wt-prev" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] cursor-pointer">Prev</button>
+          <span id="wt-counter" class="font-mono tabular-nums text-[var(--muted-foreground)] px-1">1 / 5</span>
+          <button id="wt-next" type="button" class="px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">Next</button>
+          <button id="wt-close" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Close</button>
+        </div>
+      </div>
+      <div id="wt-text" class="text-[var(--foreground)] leading-relaxed"></div>
+    </section>
+
+    <!-- Record & Replay Timeline Bar -->
+    <section id="replay-bar" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="replay-dot" class="w-2 h-2 rounded-full bg-[var(--error)]"></span>
+        <span id="replay-status" class="font-mono tabular-nums font-medium">Recording 0s</span>
+      </div>
+      <div class="flex-1 min-w-[160px] flex items-center gap-2">
+        <input id="replay-scrubber" type="range" min="0" max="0" value="0" class="w-full accent-[var(--primary)] cursor-pointer" disabled />
+        <span id="replay-pos" class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">0 / 0</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+        <button id="btn-export-json" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] cursor-pointer">Export JSON</button>
+        <button id="btn-export-csv" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] cursor-pointer">Export CSV</button>
+        <button id="btn-replay-close" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Clear</button>
       </div>
     </section>
 
@@ -425,7 +463,7 @@
               <!-- ATX PCB Base + subtle silkscreen grid -->
               <rect x="14" y="14" width="972" height="632" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="2" />
               <rect x="20" y="20" width="960" height="620" rx="11" fill="url(#pcb-grid)" />
-              <text x="946" y="42" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">ATX PCB · BUS-LEVEL SCHEMATIC</text>
+              <text id="mobo-board-label" x="946" y="42" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">ATX PCB · BUS-LEVEL SCHEMATIC</text>
 
               <!-- Corner & Mid Mounting Standoffs -->
               <g fill="var(--background)" stroke="var(--border)" stroke-width="2">
@@ -521,7 +559,7 @@
               </g>
 
               <!-- RAM Dual Channel: CH-A (A1/A2) -->
-              <text x="649" y="54" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">DUAL-CHANNEL DDR5 (128-bit)</text>
+              <text id="mobo-ddr-label" x="649" y="54" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">DUAL-CHANNEL DDR5 (128-bit)</text>
               <g data-mobo-node="ram_a" class="mobo-hit">
                 <rect class="mobo-outline" x="538" y="68" width="96" height="234" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="1.8" />
                 <rect x="549" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--border)" />
@@ -611,6 +649,7 @@
               <button type="button" data-deep-tab="ddr5" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">2. DDR5 Timing</button>
               <button type="button" data-deep-tab="pcie" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">3. PCIe Stack</button>
               <button type="button" data-deep-tab="ring" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">4. DMA &amp; MSI-X</button>
+              <button type="button" data-deep-tab="gpu" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">5. GPU Internals</button>
             </div>
             <div id="deep-actions" class="flex flex-wrap items-center gap-1.5"></div>
           </div>
@@ -917,7 +956,12 @@
     deep_tlp: { title: 'PCIe Transaction Layer (TLP)', badge: 'TLP', badgeClass: 'bus-badge-draw', summary: 'Builds structured memory read/write packets (MRd32, MWr64, CplD, MSI-X) routed by address or Requester ID.', bullets: ['Header carries address, byte count, tag, and routing type.', 'Max Payload Size (MPS) is usually 256 B on consumer PCs.', 'Optional ECRC protects the packet end-to-end across switches.'], m1: 'Layer 3 (Packet)', m2: 'Up to 4096 B' },
     deep_dllp: { title: 'PCIe Data Link Layer (DLLP)', badge: 'DLLP', badgeClass: 'bus-badge-mem', summary: 'Guarantees reliable point-to-point delivery with sequence numbers, 32-bit LCRC checksums, and credit flow control.', bullets: ['Receiver sends ACK/NAK DLLPs — corrupted TLPs auto-retry.', 'Receiver advertises buffer credits so senders never overflow.', 'Handles link power-state transitions (L0 / L0s / L1).'], m1: 'Layer 2 (Link)', m2: 'ACK / Retry' },
     deep_phy: { title: 'PCIe Physical Layer (PHY)', badge: 'PHY', badgeClass: 'bus-badge-dma', summary: 'Encodes bytes with 128b/130b line coding, scrambles bits for EMI, and stripes packets evenly across all active lanes.', bullets: ['Gen4 runs 16 GT/s per lane (~1.97 GB/s unidirectional / lane).', 'RTX 4060 Ti uses 8 lanes: Gen4 x8 = 15.75 GB/s uni (31.5 bi).', 'Idle P8 drops link speed to Gen1 x8 (~2.0 GB/s) to save power.'], m1: '128b/130b SerDes', m2: 'Sub-ns / UI' },
-    deep_ring: { title: 'NVMe / NIC Ring Buffers & MSI-X', badge: 'DMA', badgeClass: 'bus-badge-dma', summary: 'Shared circular queues in RAM let CPU and hardware exchange thousands of jobs per second without polling or stalling.', bullets: ['CPU writes descriptors to Submission Queue (SQ) & rings Doorbell.', 'Device DMAs payload straight into RAM (zero CPU copy!).', 'MSI-X is literally a tiny PCIe MWr TLP to Local APIC 0xFEE0_0000.'], m1: 'SQ / CQ + APIC', m2: '5–80 µs' }
+    deep_ring: { title: 'NVMe / NIC Ring Buffers & MSI-X', badge: 'DMA', badgeClass: 'bus-badge-dma', summary: 'Shared circular queues in RAM let CPU and hardware exchange thousands of jobs per second without polling or stalling.', bullets: ['CPU writes descriptors to Submission Queue (SQ) & rings Doorbell.', 'Device DMAs payload straight into RAM (zero CPU copy!).', 'MSI-X is literally a tiny PCIe MWr TLP to Local APIC 0xFEE0_0000.'], m1: 'SQ / CQ + APIC', m2: '5–80 µs' },
+    deep_gpu_fe: { title: 'GPU Host & GigaThread Engine', badge: 'SCHED', badgeClass: 'bus-badge-draw', summary: 'Receives draw/compute command buffers over PCIe BAR and slices them into thousands of parallel warps/thread blocks across SMs.', bullets: ['Command Processor parses DirectX 12 / Vulkan / CUDA pushbuffers.', 'GigaThread Engine dispatches thread blocks to open SMs instantly.', 'Hides memory latency by swapping between dozens of active warps.'], m1: 'PCIe BAR → SMs', m2: 'Hardware sched' },
+    deep_gpu_sm: { title: 'Streaming Multiprocessors (CUDA / Tensor / RT)', badge: 'SM', badgeClass: 'bus-badge-draw', summary: 'Massive array of parallel math units running shaders, ray-triangle intersections, and AI matrix ops simultaneously.', bullets: ['CUDA cores execute FP32 / INT32 shading and compute warps.', 'Tensor Cores accelerate DLSS / matrix multiply (FP16 / FP8 / INT8).', 'RT Cores accelerate Bounding Volume Hierarchy (BVH) ray tracing.'], m1: 'Ada / RTX array', m2: '4,352 CUDA (4060 Ti)' },
+    deep_gpu_l2: { title: 'Unified GPU L2 Cache', badge: 'L2', badgeClass: 'bus-badge-mem', summary: 'Large on-die SRAM shared by all SMs to keep textures, framebuffers, and rays off the slower GDDR6 memory bus.', bullets: ['Ada Lovelace (RTX 4060 Ti) boosted L2 massively to 32 MB.', 'Dramatically reduces effective memory bandwidth pressure on 128-bit GDDR6.', 'Feeds SMs, ROPs, and texture units with far lower energy per byte.'], m1: 'On-die crossbar', m2: '32 MB (4060 Ti)' },
+    deep_gpu_mc: { title: 'GDDR6 Memory Controllers & VRAM', badge: 'VRAM', badgeClass: 'bus-badge-mem', summary: 'Dedicated high-bandwidth memory controllers feeding textures, geometry, framebuffers, and AI weights.', bullets: ['MemCtrl % tracks active bus cycles — high % means memory-bound.', 'Watch 8 GB VRAM pressure: ≥85% amber, ≥94% red (spills to system RAM!).', 'Spilling over PCIe to DDR5 drops frame rates sharply.'], m1: '128-bit GDDR6', m2: '~288 GB/s (4060 Ti)' },
+    deep_gpu_media: { title: 'Display Engine, NVENC & NVDEC', badge: 'MEDIA', badgeClass: 'bus-badge-irq', summary: 'Fixed-function silicon blocks separate from shaders so streaming, recording, and video playback barely touch gaming FPS.', bullets: ['NVENC encodes H.264 / HEVC / AV1 streams in dedicated hardware.', 'NVDEC decodes 4K/8K video without waking CUDA cores.', 'Display Engine scans out completed frames over HDMI / DisplayPort.'], m1: 'Fixed-function', m2: 'Zero shader load' }
   };
 
   const EDGES = [
@@ -940,6 +984,24 @@
     moboStage: $('mobo-stage'),
     moboCanvas: $('mobo-canvas'),
     moboLaneReadout: $('mobo-lane-readout'),
+    moboBoardLabel: $('mobo-board-label'),
+    moboDdrLabel: $('mobo-ddr-label'),
+    btnWalkthrough: $('btn-walkthrough'),
+    walkthroughBar: $('walkthrough-bar'),
+    wtPrev: $('wt-prev'),
+    wtNext: $('wt-next'),
+    wtCounter: $('wt-counter'),
+    wtText: $('wt-text'),
+    wtClose: $('wt-close'),
+    btnRecord: $('btn-record'),
+    replayBar: $('replay-bar'),
+    replayDot: $('replay-dot'),
+    replayStatus: $('replay-status'),
+    replayScrubber: $('replay-scrubber'),
+    replayPos: $('replay-pos'),
+    btnExportJson: $('btn-export-json'),
+    btnExportCsv: $('btn-export-csv'),
+    btnReplayClose: $('btn-replay-close'),
     deepView: $('deep-view'),
     deepCanvas: $('deep-canvas'),
     deepActions: $('deep-actions'),
@@ -1094,6 +1156,22 @@
       ringCqHead: 0,
       ringTimer: 0,
       ringAuto: true,
+      // Tab 5: GPU Internals
+      gpuStress: 0,
+      gpuMediaPulse: 0,
+      gpuVramSimPct: null,
+    },
+    wt: {
+      active: false,
+      scenario: 'texture',
+      step: 0,
+    },
+    rec: {
+      recording: false,
+      replaying: false,
+      frames: [],   // up to 80 snapshots (~60s at 0.75s)
+      index: 0,
+      lastRecTs: 0,
     },
     liveMode: false,
     liveData: null,
@@ -1882,13 +1960,20 @@
     const activeLanes = (d && d.gpu && d.gpu.pcie_width) ? Math.min(16, Math.max(1, d.gpu.pcie_width)) : 16;
     const pcieText = (d && d.gpu && d.gpu.pcie_label) ? d.gpu.pcie_label : 'PCIe x16';
 
+    const sp = d && d.specs && d.specs.available ? d.specs : null;
+    dom.moboBoardLabel.textContent = sp && sp.board_name ? sp.board_name.slice(0, 34).toUpperCase() : 'ATX PCB · BUS-LEVEL SCHEMATIC';
+    const ddrModeTxt = sp && sp.ram_channel_mode ? sp.ram_channel_mode.toUpperCase() : 'DUAL-CHANNEL DDR5';
+    const ddrSpdTxt = sp && sp.ram_speed_mts ? ` · ${sp.ram_speed_mts} MT/s` : ' (128-bit)';
+    dom.moboDdrLabel.textContent = `${ddrModeTxt}${ddrSpdTxt}`;
+
     dom.moboCpuPct.textContent = `${cpuPct}%`;
     dom.moboRamPct.textContent = `${ramPct}%`;
     dom.moboGpuVal.textContent = d && d.gpu && !d.gpu.available ? 'N/A' : `${gpuPct}%`;
     dom.moboGpuName.textContent = (d && d.gpu && d.gpu.name ? d.gpu.name.slice(0, 28) : 'PCIe SLOT 1 · GRAPHICS CARD');
     dom.moboGpuSub.textContent = `${activeLanes}/16 lanes active`;
-    dom.moboLaneReadout.textContent = `GPU Slot: ${pcieText} · Dual-Ch DDR5 (${ramPct}%)`;
-    dom.moboNvme1Val.textContent = d ? `R ${d.disk.read_mb_s.toFixed(1)}M` : (state.deviceStates.nvme !== 'IDLE' ? state.deviceStates.nvme : 'CPU PCIe x4');
+    const bwTxt = d && d.gpu && d.gpu.pcie_max_gb_s ? ` (${d.gpu.pcie_max_gb_s} GB/s)` : '';
+    dom.moboLaneReadout.textContent = `GPU: ${pcieText}${bwTxt} · ${sp && sp.ram_channel_mode ? sp.ram_channel_mode : 'Dual-Ch'} (${ramPct}%)`;
+    dom.moboNvme1Val.textContent = d ? `R ${d.disk.read_mb_s.toFixed(1)}M` : (state.deviceStates.nvme !== 'IDLE' ? state.deviceStates.nvme : (sp && sp.disks && sp.disks[0] ? sp.disks[0].name.slice(0, 14) : 'CPU PCIe x4'));
     dom.moboNicVal.textContent = d ? fmtBytesRate(d.net.rx_kb_s + d.net.tx_kb_s) : (state.deviceStates.nic !== 'IDLE' ? state.deviceStates.nic : '2.5GbE');
 
     // Light up CPU die cores inside LGA socket
@@ -2028,11 +2113,16 @@
         `<button type="button" data-deep-act="tlp_gpu" class="${btnCls}">Send GPU Draw</button>` +
         `<button type="button" data-deep-act="tlp_msix" class="${btnCls}">Fire MSI-X</button>` +
         `<button type="button" data-deep-act="pcie_cycle" class="${btnCls}">Cycle x8/x16/x4</button>`;
-    } else {
+    } else if (t === 'ring') {
       dom.deepActions.innerHTML =
         `<button type="button" data-deep-act="ring_step" class="${btnCls}">Step Stage</button>` +
         `<button type="button" data-deep-act="ring_auto" class="${btnCls}">Auto: ${state.deep.ringAuto ? 'ON' : 'OFF'}</button>` +
         `<button type="button" data-deep-act="ring_reset" class="${btnCls}">Reset Ring</button>`;
+    } else {
+      dom.deepActions.innerHTML =
+        `<button type="button" data-deep-act="gpu_stress" class="${btnCls}">Stress SMs</button>` +
+        `<button type="button" data-deep-act="gpu_encode" class="${btnCls}">Encode Video</button>` +
+        `<button type="button" data-deep-act="gpu_vram" class="${btnCls}">${state.deep.gpuVramSimPct != null ? 'Reset VRAM' : 'Sim 92% VRAM'}</button>`;
     }
   }
 
@@ -2076,6 +2166,16 @@
       renderDeepActions();
     } else if (act === 'ring_reset') {
       dp.ringStep = 0; dp.ringSqHead = 0; dp.ringSqTail = 1; dp.ringCqHead = 0; dp.ringCqTail = 0;
+    } else if (act === 'gpu_stress') {
+      dp.gpuStress = 2.4;
+      pushLog('draw', 'GPU SMs', 'Dispatched dense CUDA/Tensor/RT warps across SM array');
+    } else if (act === 'gpu_encode') {
+      dp.gpuMediaPulse = 2.6;
+      pushLog('irq', 'NVENC/NVDEC', 'Active hardware video encode/decode (shaders stay free!)');
+    } else if (act === 'gpu_vram') {
+      dp.gpuVramSimPct = dp.gpuVramSimPct != null ? null : 92;
+      renderDeepActions();
+      if (dp.gpuVramSimPct) pushLog('irq', 'VRAM', 'Simulating 92% VRAM pressure (risk of PCIe spill!)');
     }
     drawDeepDive();
   }
@@ -2093,6 +2193,8 @@
   function stepDeep(dt) {
     const dp = state.deep;
     if (dp.branchFlush > 0) dp.branchFlush = Math.max(0, dp.branchFlush - dt);
+    if (dp.gpuStress > 0) dp.gpuStress = Math.max(0, dp.gpuStress - dt);
+    if (dp.gpuMediaPulse > 0) dp.gpuMediaPulse = Math.max(0, dp.gpuMediaPulse - dt);
     if (dp.l3MissPhase >= 0) {
       dp.l3MissPhase += dt * 0.55;
       if (dp.l3MissPhase > 1.2) dp.l3MissPhase = -1;
@@ -2442,6 +2544,67 @@
     dom.deepReadout.textContent = 'MSI-X is a PCIe memory write — not a physical interrupt pin!';
   }
 
+  function drawDeepGpu(ctx, hits) {
+    const dp = state.deep;
+    const g = (state.liveMode && state.liveData && state.liveData.gpu && state.liveData.gpu.available) ? state.liveData.gpu : null;
+    const gName = g ? g.name : 'NVIDIA GeForce RTX 4060 Ti (Sim)';
+    const loadPct = dp.gpuStress > 0 ? Math.min(99, Math.round(72 + Math.sin(state.simTime * 6) * 18)) : (g ? Math.round(g.util_pct) : Math.round(state.gpuLoad));
+    const mcPct = dp.gpuStress > 0 ? 68 : (g && g.mem_ctrl_pct != null ? Math.round(g.mem_ctrl_pct) : Math.round(loadPct * 0.65));
+    const vramPct = dp.gpuVramSimPct != null ? dp.gpuVramSimPct : (g && g.vram_used_gb != null && g.vram_total_gb ? Math.round((g.vram_used_gb / g.vram_total_gb) * 100) : Math.round(state.vramUsedPct));
+    const encPct = dp.gpuMediaPulse > 0 ? 64 : (g && g.video_encode_pct != null ? Math.round(g.video_encode_pct) : 0);
+    const decPct = dp.gpuMediaPulse > 0 ? 48 : (g && g.video_decode_pct != null ? Math.round(g.video_decode_pct) : 0);
+    const pwrStr = g && g.power_w != null ? `${g.power_w.toFixed(1)}${g.power_limit_w ? `/${Math.round(g.power_limit_w)}` : ''}W` : `${Math.round(14 + loadPct * 1.35)}W`;
+    const clkStr = g && g.clock_gpu_mhz != null ? `${g.clock_gpu_mhz} MHz` : `${Math.round(210 + loadPct * 23)} MHz`;
+    const fanStr = g && g.fan_pct != null ? `${Math.round(g.fan_pct)}%${g.fan_pct === 0 ? ' (0-RPM)' : ''}` : (loadPct > 35 ? '42%' : '0% (0-RPM)');
+    const pcieStr = g && g.pcie_label ? `${g.pcie_label}${g.pcie_max_gb_s ? ` · ${g.pcie_max_gb_s} GB/s` : ''}` : 'PCIe Gen4 x8 · 15.75 GB/s';
+
+    ctx.fillStyle = theme.muted; ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace'; ctx.textAlign = 'left';
+    ctx.fillText(`GPU SILICON INTERNALS · ${gName.slice(0, 34)}`, 24, 30);
+    ctx.textAlign = 'right'; ctx.fillStyle = loadPct > 20 ? theme.draw : theme.muted;
+    ctx.fillText(`${loadPct}% Core · ${clkStr} · ${pwrStr}${g && g.pstate ? ` · ${g.pstate}` : ''}`, 936, 30);
+
+    // Host Command Processor + GigaThread Engine
+    dBox(ctx, hits, 28,  52, 420, 74, 'Host / Command Processor', `BAR Pushbuffer · ${pcieStr}`, theme.draw, 'deep_gpu_fe');
+    dBox(ctx, hits, 492, 52, 440, 74, 'GigaThread / Work Scheduler', `Dispatching warps · Active: ${loadPct}%`, loadPct > 10 ? theme.draw : theme.border, 'deep_gpu_fe', loadPct > 25 ? (theme.isLight ? '#dcfce7' : '#0f2e22') : theme.card);
+    dArrow(ctx, 448, 89, 492, 89, theme.draw);
+
+    // Streaming Multiprocessor Array (CUDA / Tensor / RT)
+    dBox(ctx, hits, 28, 152, 904, 168, '', '', theme.draw, 'deep_gpu_sm');
+    ctx.fillStyle = theme.draw; ctx.textAlign = 'left'; ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('STREAMING MULTIPROCESSOR (SM) ARRAY — PARALLEL SHADERS, AI & RAY TRACING', 44, 174);
+    dArrow(ctx, 712, 126, 712, 152, theme.draw);
+
+    const sms = [
+      ['SM 0', 'CUDA'], ['SM 1', 'CUDA'], ['SM 2', 'CUDA'], ['SM 3', 'CUDA'],
+      ['Tensor', 'AI/DLSS'], ['RT Core', 'BVH Ray'],
+    ];
+    sms.forEach(([nm, sb], i) => {
+      const sx = 44 + i * 147;
+      const lit = loadPct > 5 && ((Math.floor(state.simTime * 5) + i) % (loadPct > 65 ? 2 : 3) === 0 || loadPct > 80);
+      dBox(ctx, hits, sx, 190, 136, 56, nm, sb, lit ? theme.draw : theme.border, 'deep_gpu_sm', lit ? (theme.isLight ? '#dcfce7' : '#0f2e22') : theme.bg);
+      const lit2 = loadPct > 15 && ((Math.floor(state.simTime * 5) + i + 1) % (loadPct > 65 ? 2 : 3) === 0 || loadPct > 85);
+      dBox(ctx, hits, sx, 254, 136, 52, `${nm}b`, i >= 4 ? (i === 4 ? 'FP16/FP8' : 'Tri Hit') : 'FP32/INT', lit2 ? theme.mem : theme.border, 'deep_gpu_sm', lit2 ? (theme.isLight ? '#e0f2fe' : '#0c233a') : theme.bg);
+    });
+
+    // Unified L2 Cache + GDDR6 Memory Controller
+    dArrow(ctx, 280, 320, 280, 348, theme.mem);
+    dArrow(ctx, 680, 320, 680, 348, theme.mem);
+    dBox(ctx, hits, 28,  348, 434, 70, 'Unified GPU L2 Cache', '32 MB SRAM on Ada (slashes GDDR6 traffic)', theme.mem, 'deep_gpu_l2');
+    const vramWarn = vramPct >= 94 ? theme.err : vramPct >= 85 ? theme.irq : theme.mem;
+    dBox(ctx, hits, 492, 348, 440, 70, `GDDR6 Mem Ctrl (${mcPct}% busy)`, `VRAM ${vramPct}%${vramPct >= 85 ? ' ⚠ HIGH PRESSURE' : ''} · Fan ${fanStr}`, vramWarn, 'deep_gpu_mc', vramPct >= 94 ? (theme.isLight ? '#fee2e2' : '#3b1519') : vramPct >= 85 ? (theme.isLight ? '#fef3c7' : '#3d2a0d') : theme.card);
+    dArrow(ctx, 462, 383, 492, 383, theme.mem);
+
+    // Fixed-function Media & Display Engines
+    const encCol = encPct > 0 ? theme.irq : theme.border;
+    const decCol = decPct > 0 ? theme.mem : theme.border;
+    dBox(ctx, hits, 28,  444, 286, 66, `NVENC (${encPct}%)`, 'H.264 / HEVC / AV1 Encode', encCol, 'deep_gpu_media', encPct > 0 ? (theme.isLight ? '#fef3c7' : '#3d2a0d') : theme.card);
+    dBox(ctx, hits, 336, 444, 286, 66, `NVDEC (${decPct}%)`, 'Hardware 4K/8K Video Decode', decCol, 'deep_gpu_media', decPct > 0 ? (theme.isLight ? '#e0f2fe' : '#0c233a') : theme.card);
+    dBox(ctx, hits, 644, 444, 288, 66, 'Display Engine', g && g.temp_c != null ? `${Math.round(g.temp_c)}°C · HDMI / DP Out` : 'Scanout → Monitor VSync', loadPct > 20 ? theme.draw : theme.border, 'deep_gpu_media');
+    dom.deepReadout.textContent = (g && g.throttles && g.throttles.length)
+      ? `Throttle active: ${g.throttles.join(', ')}`
+      : `VRAM ${vramPct}% · ${pcieStr}`;
+  }
+
   function drawDeepDive() {
     if (state.layoutMode !== 'deep') return;
     const rect = dom.deepCanvas.getBoundingClientRect();
@@ -2460,8 +2623,130 @@
     if (state.deepTab === 'cpu') drawDeepCpu(deepCtx, hits);
     else if (state.deepTab === 'ddr5') drawDeepDdr5(deepCtx, hits);
     else if (state.deepTab === 'pcie') drawDeepPcie(deepCtx, hits);
-    else drawDeepRing(deepCtx, hits);
+    else if (state.deepTab === 'ring') drawDeepRing(deepCtx, hits);
+    else drawDeepGpu(deepCtx, hits);
     state.deepHits = hits;
+  }
+
+  // ===== Guided Cross-View Walkthrough ("Trace One Event") =====
+  const WALKTHROUGHS = {
+    texture: [
+      { layout: 'diagram', node: 'nvme', text: '1/5 · Game requests a 4K texture: the OS schedules the app thread and the CPU submits a lightweight NVMe read descriptor — no byte copying on CPU.' },
+      { layout: 'mobo', filter: 'cpu_pcie', node: 'nvme1', text: '2/5 · On the ATX board, M.2_1 sits directly on CPU PCIe x4 lanes — bypassing the PCH chipset for minimum latency.' },
+      { layout: 'deep', tab: 'ring', node: 'deep_ring', action: () => { state.deep.ringStep = 2; }, text: '3/5 · Inside RAM, the NVMe DMA Engine streams 64 KB pages straight into pinned DMA buffers (MWr64 TLP) while CPU cores stay completely free.' },
+      { layout: 'deep', tab: 'pcie', node: 'deep_phy', action: () => runDeepAction('tlp_gpu'), text: '4/5 · PCIe wraps textures into TLP → DLLP → PHY and stripes bytes across your active lanes (e.g., 8 lanes on RTX 4060 Ti = 15.75 GB/s uni).' },
+      { layout: 'deep', tab: 'gpu', node: 'deep_gpu_mc', action: () => runDeepAction('gpu_stress'), text: '5/5 · GPU L2 cache & GDDR6 memory controllers feed CUDA/Tensor/RT SMs to shade the frame and scan it out over DisplayPort/HDMI.' },
+    ],
+    packet: [
+      { layout: 'diagram', node: 'nic', text: '1/5 · An Ethernet/Wi-Fi packet lands inside the NIC ring buffer — the CPU never polls individual bits on the wire.' },
+      { layout: 'mobo', filter: 'dmi', node: 'pch', text: '2/5 · The 2.5GbE NIC hangs off the PCH chipset, so traffic travels up the shared DMI 4.0 x8 link toward the CPU IMC.' },
+      { layout: 'deep', tab: 'ring', node: 'deep_ring', action: () => { state.deep.ringStep = 3; }, text: '3/5 · After DMA places the packet in RAM, the NIC writes a Completion Queue entry and fires a 4-byte MSI-X write to Local APIC (0xFEE0_0000).' },
+      { layout: 'deep', tab: 'ddr5', node: 'deep_ddr5', action: () => runDeepAction('ddr_dual'), text: '4/5 · A woken CPU core reads the packet from Dual-Channel DDR5 (4×32-bit sub-channels delivering 64-byte cache lines).' },
+      { layout: 'deep', tab: 'cpu', node: 'deep_rob', text: '5/5 · Inside the CPU core, decoded μOps parse TCP/HTTP headers out of order and deliver the payload to your browser.' },
+    ],
+    mouse: [
+      { layout: 'diagram', node: 'usb', text: '1/5 · A mouse click creates a tiny HID event on the USB controller and raises a high-priority hardware interrupt (IRQ).' },
+      { layout: 'mobo', filter: 'irq', node: 'usb', text: '2/5 · Rear I/O USB flows through the PCH Hub up DMI to the CPU socket so your click preempts background work immediately.' },
+      { layout: 'deep', tab: 'cpu', node: 'deep_btb', action: () => runDeepAction('branch_miss'), text: '3/5 · When an IRQ preempts or code jumps unexpectedly, the core flushes speculative pipeline state and runs the kernel ISR.' },
+      { layout: 'deep', tab: 'pcie', node: 'deep_tlp', action: () => runDeepAction('tlp_gpu'), text: '4/5 · The OS sends a tiny GPU command TLP over PCIe to update the cursor/button visual state.' },
+      { layout: 'deep', tab: 'gpu', node: 'deep_gpu_media', text: '5/5 · The GPU Display Engine scans out the updated frame on the very next VSync (~4–16 ms end-to-end!).' },
+    ],
+  };
+
+  function applyWalkthroughStep() {
+    const steps = WALKTHROUGHS[state.wt.scenario] || WALKTHROUGHS.texture;
+    state.wt.step = Math.max(0, Math.min(steps.length - 1, state.wt.step));
+    const cur = steps[state.wt.step];
+    dom.wtCounter.textContent = `${state.wt.step + 1} / ${steps.length}`;
+    dom.wtText.textContent = cur.text;
+    dom.wtPrev.disabled = state.wt.step === 0;
+    dom.wtNext.textContent = state.wt.step === steps.length - 1 ? 'Restart' : 'Next';
+
+    setLayoutMode(cur.layout);
+    if (cur.layout === 'mobo' && cur.filter) {
+      state.moboBusFilter = cur.filter;
+      moboFilterBtns.forEach(b => b.classList.toggle('is-active', b.getAttribute('data-bus-filter') === cur.filter));
+      drawMobo();
+    }
+    if (cur.layout === 'deep' && cur.tab) {
+      state.deepTab = cur.tab;
+      deepTabBtns.forEach(b => b.classList.toggle('is-active', b.getAttribute('data-deep-tab') === cur.tab));
+      renderDeepActions();
+    }
+    if (cur.action) cur.action();
+    if (cur.node) state.selectedNode = cur.node;
+    renderInspector();
+    if (cur.layout === 'deep') drawDeepDive();
+  }
+
+  // ===== Record & Replay (60s Capture + Export JSON/CSV) =====
+  function makeRecordFrame() {
+    if (state.liveMode && state.liveData) {
+      const d = state.liveData;
+      return {
+        ts: new Date().toISOString(),
+        cpu_pct: d.cpu.overall_pct,
+        ram_pct: d.ram.used_pct,
+        gpu_pct: d.gpu && d.gpu.available ? d.gpu.util_pct : 0,
+        gpu_pcie: d.gpu ? (d.gpu.pcie_label || '') : '',
+        gpu_w: d.gpu && d.gpu.power_w != null ? d.gpu.power_w : '',
+        disk_r_mb_s: d.disk.read_mb_s,
+        disk_w_mb_s: d.disk.write_mb_s,
+        net_rx_kb_s: d.net.rx_kb_s,
+        net_tx_kb_s: d.net.tx_kb_s,
+        irq_per_s: d.cpu.irq_per_s,
+        raw: d,
+      };
+    }
+    const cpuPct = Math.round(state.cores.reduce((s, c) => s + (c.stage !== 'IDLE' ? 100 : c.busyHist * 40), 0) / state.cores.length);
+    return {
+      ts: new Date().toISOString(),
+      cpu_pct: cpuPct,
+      ram_pct: state.ramUsedPct,
+      gpu_pct: Math.round(state.gpuLoad),
+      gpu_pcie: 'PCIe x16 (Sim)',
+      gpu_w: '',
+      disk_r_mb_s: state.deviceStates.nvme === 'DMA RD' ? 64 : 0,
+      disk_w_mb_s: state.deviceStates.nvme === 'DMA WR' ? 32 : 0,
+      net_rx_kb_s: state.deviceStates.nic !== 'IDLE' ? 120 : 0,
+      net_tx_kb_s: 0,
+      irq_per_s: state.irqCount,
+      raw: null,
+    };
+  }
+
+  function updateReplayBar() {
+    const r = state.rec;
+    const show = r.recording || r.frames.length > 0;
+    dom.replayBar.classList.toggle('hidden', !show);
+    if (!show) return;
+    dom.btnRecord.textContent = r.recording ? '■ Stop' : '● Record';
+    dom.replayDot.style.background = r.recording ? theme.err : theme.job;
+    dom.replayStatus.textContent = r.recording ? `Recording (${r.frames.length}s / 60s)` : (r.replaying ? 'Replaying capture' : `Captured ${r.frames.length} samples`);
+    dom.replayScrubber.max = String(Math.max(0, r.frames.length - 1));
+    dom.replayScrubber.disabled = r.recording || r.frames.length < 2;
+    dom.replayScrubber.value = String(Math.min(r.index, Math.max(0, r.frames.length - 1)));
+    dom.replayPos.textContent = r.frames.length ? `${r.index + 1} / ${r.frames.length}` : '0 / 0';
+  }
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportRecording(fmt) {
+    if (!state.rec.frames.length) return;
+    if (fmt === 'json') {
+      const clean = state.rec.frames.map(({ raw, ...rest }) => rest);
+      downloadFile('pc-architecture-capture.json', JSON.stringify(clean, null, 2), 'application/json');
+    } else {
+      const cols = ['ts','cpu_pct','ram_pct','gpu_pct','gpu_pcie','gpu_w','disk_r_mb_s','disk_w_mb_s','net_rx_kb_s','net_tx_kb_s','irq_per_s'];
+      const lines = [cols.join(',')].concat(state.rec.frames.map(f => cols.map(k => JSON.stringify(f[k] ?? '')).join(',')));
+      downloadFile('pc-architecture-capture.csv', lines.join('\n'), 'text/csv');
+    }
   }
 
   function renderLog() {
@@ -2987,11 +3272,79 @@
     btn.addEventListener('click', () => {
       state.deepTab = btn.getAttribute('data-deep-tab');
       deepTabBtns.forEach(b => b.classList.toggle('is-active', b === btn));
-      state.selectedNode = state.deepTab === 'cpu' ? 'deep_rob' : state.deepTab === 'ddr5' ? 'deep_ddr5' : state.deepTab === 'pcie' ? 'deep_tlp' : 'deep_ring';
+      state.selectedNode = {
+        cpu: 'deep_rob', ddr5: 'deep_ddr5', pcie: 'deep_tlp', ring: 'deep_ring', gpu: 'deep_gpu_sm',
+      }[state.deepTab] || 'deep_rob';
       renderDeepActions();
       renderInspector();
       drawDeepDive();
     });
+  });
+  // Walkthrough controls
+  const wtBtns = Array.from(document.querySelectorAll('[data-wt]'));
+  dom.btnWalkthrough.addEventListener('click', () => {
+    state.wt.active = !state.wt.active;
+    dom.walkthroughBar.classList.toggle('hidden', !state.wt.active);
+    if (state.wt.active) { state.wt.step = 0; applyWalkthroughStep(); }
+  });
+  wtBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.wt.scenario = btn.getAttribute('data-wt');
+      state.wt.step = 0;
+      wtBtns.forEach(b => b.classList.toggle('is-active', b === btn));
+      applyWalkthroughStep();
+    });
+  });
+  dom.wtPrev.addEventListener('click', () => { state.wt.step--; applyWalkthroughStep(); });
+  dom.wtNext.addEventListener('click', () => {
+    const len = (WALKTHROUGHS[state.wt.scenario] || []).length;
+    state.wt.step = state.wt.step >= len - 1 ? 0 : state.wt.step + 1;
+    applyWalkthroughStep();
+  });
+  dom.wtClose.addEventListener('click', () => {
+    state.wt.active = false;
+    dom.walkthroughBar.classList.add('hidden');
+  });
+  // Record & Replay controls
+  dom.btnRecord.addEventListener('click', () => {
+    if (state.rec.recording) {
+      state.rec.recording = false;
+      state.rec.index = Math.max(0, state.rec.frames.length - 1);
+    } else {
+      state.rec.frames = [makeRecordFrame()];
+      state.rec.index = 0;
+      state.rec.recording = true;
+      state.rec.replaying = false;
+      state.rec.lastRecTs = performance.now();
+    }
+    updateReplayBar();
+  });
+  dom.replayScrubber.addEventListener('input', e => {
+    const idx = Number(e.target.value);
+    const f = state.rec.frames[idx];
+    if (!f) return;
+    state.rec.replaying = true;
+    state.rec.index = idx;
+    if (f.raw && state.liveMode) {
+      state.liveData = f.raw;
+    } else {
+      state.ramUsedPct = f.ram_pct;
+      state.gpuLoad = f.gpu_pct;
+    }
+    dom.kpiCpu.textContent = `${Math.round(f.cpu_pct)}%`;
+    dom.kpiRam.textContent = `${Math.round(f.ram_pct)}%`;
+    dom.kpiGpu.textContent = `${Math.round(f.gpu_pct)}%`;
+    updateReplayBar();
+    if (state.layoutMode === 'deep') drawDeepDive();
+    else if (state.layoutMode === 'mobo') drawMobo();
+    else renderUI();
+  });
+  dom.btnExportJson.addEventListener('click', () => exportRecording('json'));
+  dom.btnExportCsv.addEventListener('click', () => exportRecording('csv'));
+  dom.btnReplayClose.addEventListener('click', () => {
+    state.rec.recording = false; state.rec.replaying = false; state.rec.frames = []; state.rec.index = 0;
+    dom.btnRecord.textContent = '● Record';
+    updateReplayBar();
   });
   dom.deepActions.addEventListener('click', e => {
     const btn = e.target.closest('[data-deep-act]');
@@ -3105,11 +3458,18 @@
         stepSim(rawDt * state.speed);
         if (state.layoutMode === 'deep') stepDeep(rawDt * state.speed);
       }
+      if (state.rec.recording && ts - state.rec.lastRecTs >= 1000) {
+        state.rec.lastRecTs = ts;
+        state.rec.frames.push(makeRecordFrame());
+        state.rec.index = state.rec.frames.length - 1;
+        if (state.rec.frames.length >= 60) state.rec.recording = false;
+        updateReplayBar();
+      }
       if (state.layoutMode === 'deep') {
         drawDeepDive();
       } else if (state.layoutMode === 'mobo') {
         drawMobo();
-      } else {
+      } else if (!state.rec.replaying) {
         renderUI();
         drawBuses();
         drawDisplay();

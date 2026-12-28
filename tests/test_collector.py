@@ -166,6 +166,33 @@ def test_nvml_throttle_decoder():
     assert "Thermal" in flags
 
 
+def test_parse_windows_specs_dual_and_single_channel():
+    dual_json = json.dumps({
+        "cpu": "Intel Core i5-13600K",
+        "board": "ASUSTeK COMPUTER INC. ROG STRIX Z790-F",
+        "mem": [
+            {"slot": "DIMM_A2", "cap": 17179869184, "spd": 6000},
+            {"slot": "DIMM_B2", "cap": 17179869184, "spd": 6000},
+        ],
+        "disks": [{"name": "Samsung SSD 990 PRO 2TB", "bus": "NVMe", "media": "SSD", "size": 2000398934016}],
+    })
+    sp = wc._parse_windows_specs_json(dual_json)
+    assert sp["available"] is True
+    assert sp["cpu_name"] == "Intel Core i5-13600K"
+    assert sp["ram_channel_mode"] == "Dual-Channel"
+    assert sp["ram_speed_mts"] == 6000
+    assert sp["disks"][0]["name"] == "Samsung SSD 990 PRO 2TB"
+
+    single_json = json.dumps({
+        "cpu": "AMD Ryzen 5 7600",
+        "board": "MSI B650",
+        "mem": {"slot": "DIMM_A2", "cap": 17179869184, "spd": 5200},
+        "disks": [],
+    })
+    sp1 = wc._parse_windows_specs_json(single_json)
+    assert sp1["ram_channel_mode"] == "Single-Channel"
+
+
 def test_http_endpoints_and_sse_stream():
     col = wc.TelemetryCollector()
     srv = wc.ThreadingHTTPServer(("127.0.0.1", 0), wc.make_handler(col))
@@ -184,6 +211,7 @@ def test_http_endpoints_and_sse_stream():
         assert health["ok"] is True
 
         snap = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/metrics", timeout=2).read().decode())
+        assert "specs" in snap
         assert snap["cpu"]["core_count"] == 4
         assert len(snap["disk"]["devices"]) == 2
         assert len(snap["net"]["interfaces"]) == 1
