@@ -46,6 +46,15 @@
       border-color: var(--primary);
       box-shadow: 0 0 0 1px var(--primary);
     }
+    .mobo-aspect { position: relative; width: 100%; aspect-ratio: 1000 / 660; }
+    .mobo-hit { cursor: pointer; transition: opacity 150ms ease; }
+    .mobo-hit:hover .mobo-outline { stroke: var(--primary); stroke-width: 2.5; }
+    .mobo-hit.is-selected .mobo-outline { stroke: var(--primary); stroke-width: 3; }
+    .mobo-filter.is-active {
+      border-color: var(--primary);
+      color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 12%, transparent);
+    }
     .spark-canvas {
       display: block;
       width: 100%;
@@ -122,6 +131,9 @@
         </label>
         <button id="btn-auto" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] cursor-pointer" type="button">
           Auto: ON
+        </button>
+        <button id="btn-layout" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] cursor-pointer" type="button" title="Switch between simplified block diagram and real ATX motherboard bus-level PCB layout">
+          Layout: Diagram
         </button>
         <button id="btn-view" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] cursor-pointer" type="button">
           Mode: Guided
@@ -384,13 +396,217 @@
             </div>
           </div>
         </div>
+
+        <!-- ATX Motherboard Layout Mode (hidden by default) -->
+        <div id="mobo-view" class="hidden space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter motherboard buses">
+              <span class="text-[var(--muted-foreground)] mr-0.5">Highlight bus:</span>
+              <button type="button" data-bus-filter="all" class="mobo-filter is-active px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">All</button>
+              <button type="button" data-bus-filter="ddr" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">DDR5 Dual-Ch</button>
+              <button type="button" data-bus-filter="cpu_pcie" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">CPU PCIe</button>
+              <button type="button" data-bus-filter="dmi" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">DMI ↔ PCH</button>
+              <button type="button" data-bus-filter="dma" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">DMA Path</button>
+              <button type="button" data-bus-filter="irq" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">IRQ Lines</button>
+            </div>
+            <span id="mobo-lane-readout" class="font-mono text-[var(--muted-foreground)]">GPU Slot: PCIe x16 · Dual-Ch DDR5</span>
+          </div>
+
+          <div id="mobo-stage" class="mobo-aspect rounded-xl border border-[var(--border)] bg-[var(--background)] overflow-hidden">
+            <svg id="mobo-svg" viewBox="0 0 1000 660" class="w-full h-full block" role="img" aria-label="Interactive ATX Motherboard bus-level layout">
+              <defs>
+                <pattern id="pcb-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                  <path d="M 24 0 L 0 0 0 24" fill="none" stroke="var(--border)" stroke-width="0.6" opacity="0.35" />
+                </pattern>
+              </defs>
+
+              <!-- ATX PCB Base + subtle silkscreen grid -->
+              <rect x="14" y="14" width="972" height="632" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="2" />
+              <rect x="20" y="20" width="960" height="620" rx="11" fill="url(#pcb-grid)" />
+              <text x="946" y="42" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">ATX PCB · BUS-LEVEL SCHEMATIC</text>
+
+              <!-- Corner & Mid Mounting Standoffs -->
+              <g fill="var(--background)" stroke="var(--border)" stroke-width="2">
+                <circle cx="34" cy="34" r="7" /><circle cx="500" cy="34" r="7" /><circle cx="966" cy="34" r="7" />
+                <circle cx="34" cy="626" r="7" /><circle cx="500" cy="626" r="7" /><circle cx="966" cy="626" r="7" />
+              </g>
+
+              <!-- Static silkscreen bus trace underlay (canvas draws live active pulses & packets right on top) -->
+              <g id="mobo-static-traces" fill="none" stroke="var(--border)" stroke-width="2" opacity="0.55">
+                <!-- DDR5 CH-A -->
+                <path d="M 420 142 L 538 142" />
+                <path d="M 420 156 L 538 156" />
+                <!-- DDR5 CH-B daisy-chained neatly below CH-A -->
+                <path d="M 420 232 L 490 232 L 510 314 L 712 314 L 712 302" />
+                <path d="M 420 246 L 484 246 L 504 322 L 722 322 L 722 302" />
+                <!-- CPU Direct M.2_1 -->
+                <path d="M 312 288 L 312 330" stroke-width="2.5" />
+                <!-- CPU Direct PCIe x16 GPU (clears M.2_1 cleanly) -->
+                <path d="M 236 288 L 236 408" stroke-width="4" />
+                <!-- DMI 4.0 x8 CPU <-> PCH -->
+                <path d="M 420 270 L 606 270 L 626 426 L 686 426" stroke-width="4.5" />
+                <!-- PCH -> M.2_2 -->
+                <path d="M 686 492 L 656 492 L 656 557 L 632 557" stroke-width="2.5" />
+                <!-- PCH -> PCIe x4 slot -->
+                <path d="M 686 504 L 664 504 L 664 598 L 256 598 L 256 580" stroke-width="2" />
+                <!-- PCH -> SATA -->
+                <path d="M 854 458 L 888 458" stroke-width="2.5" />
+                <!-- PCH -> USB/Audio -->
+                <path d="M 772 522 L 772 560" stroke-width="2.5" />
+                <!-- PCH -> 2.5G NIC -->
+                <path d="M 686 480 L 610 480 L 598 504 L 158 504 L 138 484 L 138 348" stroke-width="2" />
+                <!-- NIC -> Rear I/O LAN -->
+                <path d="M 118 320 L 108 320 L 108 214" stroke-width="2" />
+              </g>
+
+              <!-- 8-Pin EPS 12V & VRM Heatsinks (clickable group) -->
+              <g data-mobo-node="vrm" class="mobo-hit">
+                <rect class="mobo-outline" x="124" y="26" width="80" height="28" rx="4" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="164" y="44" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">EPS 12V</text>
+
+                <rect class="mobo-outline" x="220" y="34" width="188" height="40" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <line x1="234" y1="45" x2="394" y2="45" stroke="var(--border)" stroke-width="1" />
+                <line x1="234" y1="54" x2="394" y2="54" stroke="var(--border)" stroke-width="1" />
+                <line x1="234" y1="63" x2="394" y2="63" stroke="var(--border)" stroke-width="1" />
+                <text x="314" y="59" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">VRM</text>
+
+                <rect class="mobo-outline" x="126" y="70" width="46" height="186" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="149" y="166" text-anchor="middle" transform="rotate(-90 149 166)" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">VRM HEATSINK</text>
+              </g>
+
+              <!-- 24-Pin ATX Power Connector -->
+              <g data-mobo-node="vrm" class="mobo-hit">
+                <rect class="mobo-outline" x="894" y="102" width="54" height="186" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="921" y="198" text-anchor="middle" transform="rotate(90 921 198)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">24-PIN ATX</text>
+              </g>
+
+              <!-- Rear I/O Shield -->
+              <g data-mobo-node="usb" class="mobo-hit">
+                <rect class="mobo-outline" x="24" y="54" width="84" height="208" rx="6" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="66" y="74" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">REAR I/O</text>
+                <rect x="34" y="88" width="64" height="26" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="105" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">DP/HDMI</text>
+                <rect x="34" y="122" width="64" height="32" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="142" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--warning)">USB 3.2</text>
+                <rect x="34" y="162" width="64" height="36" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="184" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--chart-2)">2.5G LAN</text>
+                <rect x="34" y="206" width="64" height="42" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="231" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">AUDIO</text>
+              </g>
+
+              <!-- CPU Socket (LGA / AM5) -->
+              <g data-mobo-node="cpu" class="mobo-hit">
+                <rect class="mobo-outline" x="206" y="96" width="214" height="192" rx="10" fill="var(--background)" stroke="var(--border)" stroke-width="2" />
+                <text x="220" y="118" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--foreground)">CPU SOCKET</text>
+                <text id="mobo-cpu-pct" x="406" y="118" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--primary)">0%</text>
+                <!-- Live Core Die squares -->
+                <g id="mobo-core-dies">
+                  <rect x="222" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="268" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="314" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="360" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="222" y="168" width="178" height="24" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <text x="311" y="184" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--chart-2)">L1 / L2 / L3 CACHE</text>
+                </g>
+                <!-- Internal CPU sub-blocks: PCIe Root + IMC -->
+                <rect x="218" y="206" width="108" height="68" rx="5" fill="var(--card)" stroke="var(--border)" />
+                <text x="272" y="232" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">PCIe Root</text>
+                <text x="272" y="252" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">20 Direct</text>
+
+                <rect x="334" y="206" width="74" height="68" rx="5" fill="var(--card)" stroke="var(--border)" />
+                <text x="371" y="232" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">IMC</text>
+                <text x="371" y="252" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">DDR5</text>
+              </g>
+
+              <!-- RAM Dual Channel: CH-A (A1/A2) -->
+              <text x="649" y="54" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">DUAL-CHANNEL DDR5 (128-bit)</text>
+              <g data-mobo-node="ram_a" class="mobo-hit">
+                <rect class="mobo-outline" x="538" y="68" width="96" height="234" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="1.8" />
+                <rect x="549" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <rect id="mobo-dimm-a2" x="593" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+                <text x="563" y="176" text-anchor="middle" transform="rotate(-90 563 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">A1</text>
+                <text x="607" y="176" text-anchor="middle" transform="rotate(-90 607 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-2)">A2 ★</text>
+                <text x="586" y="286" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--foreground)">CH-A 64b</text>
+              </g>
+
+              <!-- RAM Dual Channel: CH-B (B1/B2) -->
+              <g data-mobo-node="ram_b" class="mobo-hit">
+                <rect class="mobo-outline" x="664" y="68" width="96" height="234" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="1.8" />
+                <rect x="675" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <rect id="mobo-dimm-b2" x="719" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+                <text x="689" y="176" text-anchor="middle" transform="rotate(-90 689 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">B1</text>
+                <text x="733" y="176" text-anchor="middle" transform="rotate(-90 733 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-2)">B2 ★</text>
+                <text x="712" y="286" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--foreground)">CH-B 64b</text>
+              </g>
+              <text id="mobo-ram-pct" x="774" y="190" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-2)">38%</text>
+
+              <!-- Onboard 2.5GbE LAN Controller -->
+              <g data-mobo-node="nic" class="mobo-hit">
+                <rect class="mobo-outline" x="118" y="294" width="76" height="54" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="156" y="317" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">NIC</text>
+                <text id="mobo-nic-val" x="156" y="335" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">2.5GbE</text>
+              </g>
+
+              <!-- M.2_1 Slot (CPU-Direct NVMe) -->
+              <g data-mobo-node="nvme1" class="mobo-hit">
+                <rect class="mobo-outline" x="268" y="330" width="230" height="48" rx="6" fill="var(--background)" stroke="var(--border)" stroke-width="1.8" />
+                <text x="282" y="359" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--success)">M.2_1 NVMe</text>
+                <text id="mobo-nvme1-val" x="484" y="359" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">CPU PCIe x4</text>
+              </g>
+
+              <!-- Primary PCIe x16 Slot (GPU, dynamic active lane pins) -->
+              <g data-mobo-node="gpu" class="mobo-hit">
+                <rect class="mobo-outline" x="150" y="408" width="442" height="74" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="2" />
+                <text id="mobo-gpu-name" x="166" y="432" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-3)">PCIe SLOT 1 · GRAPHICS CARD</text>
+                <text id="mobo-gpu-val" x="576" y="432" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--foreground)">0%</text>
+                <!-- 16 physical lane pins (JS lights up 8 for RTX 4060 Ti x8 or 16 for x16!) -->
+                <g id="mobo-pcie-lanes"></g>
+                <text id="mobo-gpu-sub" x="576" y="468" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">16 lanes</text>
+              </g>
+
+              <!-- PCH Chipset Heatsink -->
+              <g data-mobo-node="pch" class="mobo-hit">
+                <rect class="mobo-outline" x="686" y="394" width="168" height="128" rx="10" fill="var(--background)" stroke="var(--border)" stroke-width="2" />
+                <text x="770" y="432" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="var(--foreground)">PCH</text>
+                <text x="770" y="454" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">Chipset Hub</text>
+                <text x="770" y="484" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--primary)">DMI 4.0 x8</text>
+                <text x="770" y="504" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">Multiplexes I/O</text>
+              </g>
+
+              <!-- SATA 6Gbps Ports -->
+              <g data-mobo-node="sata" class="mobo-hit">
+                <rect class="mobo-outline" x="888" y="384" width="58" height="148" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="917" y="458" text-anchor="middle" transform="rotate(90 917 458)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">SATA 1–4</text>
+              </g>
+
+              <!-- Secondary PCIe x4 Slot (PCH-Routed) -->
+              <g data-mobo-node="pcie_slot" class="mobo-hit">
+                <rect class="mobo-outline" x="150" y="534" width="214" height="46" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="257" y="562" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">PCIe x4 Slot (PCH)</text>
+              </g>
+
+              <!-- M.2_2 Slot (PCH-Routed NVMe) -->
+              <g data-mobo-node="nvme2" class="mobo-hit">
+                <rect class="mobo-outline" x="396" y="534" width="236" height="46" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="514" y="562" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--success)">M.2_2 NVMe (PCH)</text>
+              </g>
+
+              <!-- USB / Audio / eSPI Front Headers -->
+              <g data-mobo-node="usb" class="mobo-hit">
+                <rect class="mobo-outline" x="676" y="560" width="230" height="48" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="791" y="589" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--warning)">USB 3.2 · HD Audio · IRQ</text>
+              </g>
+            </svg>
+            <canvas id="mobo-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+          </div>
+        </div>
       </div>
 
       <!-- Right Sidebar: Inspector + Live Event Trace -->
       <aside class="xl:col-span-3 min-w-0 space-y-4">
         <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <h2 id="insp-title" class="text-sm font-semibold truncate">How Your CPU Gets Jobs</h2>
+          <div class="flex items-start justify-between gap-2">
+            <h2 id="insp-title" class="text-sm font-semibold leading-snug">How Your CPU Gets Jobs</h2>
             <span id="insp-badge" class="text-xs font-mono px-1.5 py-0.5 rounded bus-badge-job shrink-0">OS</span>
           </div>
           <p id="insp-summary" class="text-xs text-[var(--muted-foreground)] leading-relaxed"></p>
@@ -398,11 +614,11 @@
           <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border)] text-xs">
             <div class="rounded bg-[var(--background)] border border-[var(--border)] p-2">
               <div id="insp-m1-label" class="text-[var(--muted-foreground)]">Bus Link</div>
-              <div id="insp-m1" class="font-mono font-medium mt-0.5 truncate">—</div>
+              <div id="insp-m1" class="font-mono font-medium mt-0.5 break-words">—</div>
             </div>
             <div class="rounded bg-[var(--background)] border border-[var(--border)] p-2">
               <div id="insp-m2-label" class="text-[var(--muted-foreground)]">Typical Latency</div>
-              <div id="insp-m2" class="font-mono font-medium mt-0.5 truncate">—</div>
+              <div id="insp-m2" class="font-mono font-medium mt-0.5 break-words">—</div>
             </div>
           </div>
         </div>
@@ -584,6 +800,86 @@
         'Forwards UI/cursor updates to the GPU.'
       ],
       m1: 'Chipset / IRQ Line', m2: '100 µs–1 ms'
+    },
+    ram_a: {
+      title: 'RAM Channel A (DIMM A1 / A2)', badge: 'CH-A', badgeClass: 'bus-badge-mem',
+      summary: 'First independent 64-bit DDR5 memory channel wired directly into the CPU Integrated Memory Controller (IMC).',
+      bullets: [
+        'Slot A2 (★) is populated first for clean signal integrity in daisy-chain boards.',
+        'Operates in parallel with Channel B to double total memory bandwidth.',
+        'Each DDR5 DIMM carries two 32-bit sub-channels (total 64-bit data width per channel).'
+      ],
+      m1: '64-bit DDR5 Ch-A', m2: '~45 GB/s peak'
+    },
+    ram_b: {
+      title: 'RAM Channel B (DIMM B1 / B2)', badge: 'CH-B', badgeClass: 'bus-badge-mem',
+      summary: 'Second independent 64-bit DDR5 channel wired via matched-length traces underneath Channel A into the CPU IMC.',
+      bullets: [
+        'Populating A2 + B2 enables true 128-bit Dual-Channel interleaved transfers.',
+        'Sequential cache-line requests alternate across A & B for lower effective wait.',
+        'Single-channel (only A2 installed) cuts peak memory bandwidth roughly in half.'
+      ],
+      m1: '64-bit DDR5 Ch-B', m2: '~90 GB/s combined'
+    },
+    nvme1: {
+      title: 'M.2_1 NVMe (CPU-Direct)', badge: 'M.2_1', badgeClass: 'bus-badge-dma',
+      summary: 'Primary NVMe SSD wired directly to the CPU PCIe Root Complex — bypasses the chipset completely for minimum latency.',
+      bullets: [
+        'Uses 4 dedicated CPU PCIe lanes (PCIe 4.0 x4 ≈ 7.8 GB/s, 5.0 x4 ≈ 15.7 GB/s).',
+        'Ideal slot for your Windows 11 OS boot drive and latency-sensitive games.',
+        'DMA writes pages into dual-channel RAM without making the CPU copy bytes.'
+      ],
+      m1: 'CPU PCIe x4 Direct', m2: '30–80 µs'
+    },
+    nvme2: {
+      title: 'M.2_2 NVMe (Chipset / PCH)', badge: 'M.2_2', badgeClass: 'bus-badge-dma',
+      summary: 'Secondary NVMe SSD routed through the PCH Chipset, sharing the DMI link upstream to the CPU and RAM.',
+      bullets: [
+        'Great for game libraries, backups, and bulk storage.',
+        'Shares DMI bandwidth with SATA drives, NIC, USB, and secondary PCIe cards.',
+        'Still uses DMA — packets traverse PCH → DMI → CPU IMC → RAM.'
+      ],
+      m1: 'PCH PCIe x4 (via DMI)', m2: '40–120 µs'
+    },
+    pch: {
+      title: 'PCH (Platform Controller Hub)', badge: 'CHIPSET', badgeClass: 'bus-badge-job',
+      summary: 'The motherboard chipset hub that fans out slower/secondary I/O buses and funnels them up to the CPU over one high-speed DMI link.',
+      bullets: [
+        'Manages secondary M.2_2, PCIe x4/x1 slots, SATA ports, 2.5GbE LAN, USB, and HD Audio.',
+        'Aggregates device DMA traffic and forwards hardware IRQs up DMI to CPU cores.',
+        'Keeps the CPU pin count manageable while allowing rich expansion.'
+      ],
+      m1: 'DMI 4.0 x8 (~16 GB/s)', m2: '0.5–2 µs hop'
+    },
+    sata: {
+      title: 'SATA 6 Gbps Ports (1–4)', badge: 'SATA', badgeClass: 'bus-badge-dma',
+      summary: 'Legacy serial storage interface attached to the PCH for 2.5" SSDs and spinning hard drives.',
+      bullets: [
+        'Max real-world throughput is ~550 MB/s per port (vs. 7,000+ MB/s on Gen4 NVMe).',
+        'Connected through the chipset AHCI controller and DMI link.',
+        'Higher command latency than NVMe due to single-queue AHCI heritage.'
+      ],
+      m1: 'SATA III (6 Gbps)', m2: '0.1–10 ms'
+    },
+    pcie_slot: {
+      title: 'Secondary PCIe x4 Slot (PCH)', badge: 'EXP', badgeClass: 'bus-badge-job',
+      summary: 'Chipset-routed expansion slot for capture cards, sound cards, extra USB/Thunderbolt cards, or 10GbE NICs.',
+      bullets: [
+        'Does NOT steal lanes from the primary GPU slot.',
+        'Shares upstream DMI bandwidth with other chipset peripherals.',
+        'Ideal for add-in I/O cards that do not need direct CPU lanes.'
+      ],
+      m1: 'PCH PCIe x4', m2: '1–5 µs hop'
+    },
+    vrm: {
+      title: 'VRM & Power Delivery', badge: 'PWR', badgeClass: 'bus-badge-irq',
+      summary: 'Voltage Regulator Module converts +12V from the EPS/24-pin ATX cables into clean ~0.8–1.35V high-current power for CPU cores.',
+      bullets: [
+        'EPS 8-pin supplies dedicated 12V current to the CPU VRM phases.',
+        '24-pin ATX powers chipset, RAM rails, fans, and motherboard standby.',
+        'Aluminum heatsinks keep MOSFETs cool under heavy sustained CPU boost.'
+      ],
+      m1: '12V → Vcore phases', m2: 'kHz switching'
     }
   };
 
@@ -603,6 +899,21 @@
   const dom = {
     stage: $('board-stage'),
     busCanvas: $('bus-canvas'),
+    moboView: $('mobo-view'),
+    moboStage: $('mobo-stage'),
+    moboCanvas: $('mobo-canvas'),
+    moboLaneReadout: $('mobo-lane-readout'),
+    moboCpuPct: $('mobo-cpu-pct'),
+    moboCoreDies: $('mobo-core-dies'),
+    moboDimmA2: $('mobo-dimm-a2'),
+    moboDimmB2: $('mobo-dimm-b2'),
+    moboRamPct: $('mobo-ram-pct'),
+    moboNicVal: $('mobo-nic-val'),
+    moboNvme1Val: $('mobo-nvme1-val'),
+    moboGpuName: $('mobo-gpu-name'),
+    moboGpuVal: $('mobo-gpu-val'),
+    moboGpuSub: $('mobo-gpu-sub'),
+    moboPcieLanes: $('mobo-pcie-lanes'),
     gpuCanvas: $('gpu-display'),
     sourceBadge: $('source-badge'),
     sourceDot: $('source-dot'),
@@ -615,6 +926,7 @@
     speedSlider: $('speed-slider'),
     speedVal: $('speed-val'),
     btnAuto: $('btn-auto'),
+    btnLayout: $('btn-layout'),
     btnView: $('btn-view'),
     btnReset: $('btn-reset'),
     btnClearLog: $('btn-clear-log'),
@@ -678,10 +990,29 @@
     },
   };
   const nodeEls = Array.from(document.querySelectorAll('[data-node]'));
+  const moboNodeEls = Array.from(document.querySelectorAll('[data-mobo-node]'));
+  const moboFilterBtns = Array.from(document.querySelectorAll('[data-bus-filter]'));
   const nodeMap = {};
   nodeEls.forEach(el => { nodeMap[el.getAttribute('data-node')] = el; });
   const busCtx = dom.busCanvas.getContext('2d');
+  const moboCtx = dom.moboCanvas.getContext('2d');
   const gpuCtx = dom.gpuCanvas.getContext('2d');
+
+  // Build 16 physical PCIe lane bars on GPU slot (shows x8 active vs x16 live!)
+  const moboLaneEls = [];
+  for (let i = 0; i < 16; i++) {
+    const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r.setAttribute('x', String(166 + i * 16));
+    r.setAttribute('y', '452');
+    r.setAttribute('width', '11');
+    r.setAttribute('height', '16');
+    r.setAttribute('rx', '2');
+    r.setAttribute('fill', 'var(--card)');
+    r.setAttribute('stroke', 'var(--border)');
+    dom.moboPcieLanes.appendChild(r);
+    moboLaneEls.push(r);
+  }
+  const moboCoreDieEls = Array.from(dom.moboCoreDies.querySelectorAll('rect')).slice(0, 4);
 
   // ===== State =====
   const HIST_LEN = 60;
@@ -691,6 +1022,8 @@
     playing: true,
     autoTraffic: true,
     busMode: false,
+    layoutMode: 'diagram', // 'diagram' | 'mobo'
+    moboBusFilter: 'all',  // 'all' | 'ddr' | 'cpu_pcie' | 'dmi' | 'dma' | 'irq'
     liveMode: false,
     liveData: null,
     connState: 'sim', // 'sim' | 'live' | 'reconnecting'
@@ -1410,6 +1743,179 @@
     dom.inspM2.textContent = m2;
 
     nodeEls.forEach(el => el.classList.toggle('is-selected', el.getAttribute('data-node') === state.selectedNode));
+    moboNodeEls.forEach(el => el.classList.toggle('is-selected', el.getAttribute('data-mobo-node') === state.selectedNode));
+  }
+
+  // ===== ATX Motherboard Bus-Level Traces & Renderer (1000 x 660 coordinate space) =====
+  const MOBO_TRACES = [
+    { id: 'ddr_a',    groups: ['ddr'],                  kind: 'mem',  pts: [{x:420,y:149},{x:538,y:149}], label: 'CH-A 64b' },
+    { id: 'ddr_b',    groups: ['ddr'],                  kind: 'mem',  pts: [{x:420,y:239},{x:487,y:239},{x:507,y:318},{x:717,y:318},{x:717,y:302}], label: 'CH-B 64b' },
+    { id: 'm2_1',     groups: ['cpu_pcie', 'dma'],      kind: 'dma',  pts: [{x:312,y:288},{x:312,y:330}], label: 'M.2_1 x4' },
+    { id: 'gpu_pcie', groups: ['cpu_pcie', 'dma'],      kind: 'draw', pts: [{x:236,y:288},{x:236,y:408}], label: 'PCIe GPU' },
+    { id: 'dmi',      groups: ['dmi', 'dma', 'irq'],    kind: 'job',  pts: [{x:420,y:270},{x:606,y:270},{x:626,y:426},{x:686,y:426}], label: 'DMI 4.0 x8' },
+    { id: 'm2_2',     groups: ['dmi', 'dma'],           kind: 'dma',  pts: [{x:686,y:492},{x:656,y:492},{x:656,y:557},{x:632,y:557}], label: 'M.2_2 x4' },
+    { id: 'pcie_x4',  groups: ['dmi', 'dma'],           kind: 'job',  pts: [{x:686,y:504},{x:664,y:504},{x:664,y:598},{x:256,y:598},{x:256,y:580}], label: 'PCIe x4' },
+    { id: 'sata',     groups: ['dmi', 'dma'],           kind: 'dma',  pts: [{x:854,y:458},{x:888,y:458}], label: 'SATA' },
+    { id: 'usb',      groups: ['dmi', 'irq'],           kind: 'irq',  pts: [{x:772,y:522},{x:772,y:560}], label: 'USB/IRQ' },
+    { id: 'nic',      groups: ['dmi', 'dma', 'irq'],    kind: 'mem',  pts: [{x:686,y:480},{x:610,y:480},{x:598,y:504},{x:158,y:504},{x:138,y:484},{x:138,y:348}], label: '2.5G NIC' },
+    { id: 'nic_io',   groups: ['dmi'],                  kind: 'mem',  pts: [{x:118,y:320},{x:108,y:320},{x:108,y:214}], label: '' },
+  ];
+  const MOBO_TRACE_MAP = Object.fromEntries(MOBO_TRACES.map(t => [t.id, t]));
+
+  // Map logical engine edgeIds -> motherboard PCB trace sequence
+  function moboTracesForEdge(edgeId, pktId) {
+    if (edgeId === 'cpu_ram')     return [pktId % 2 === 0 ? 'ddr_a' : 'ddr_b'];
+    if (edgeId === 'bridge_gpu')  return ['gpu_pcie'];
+    if (edgeId === 'bridge_nvme') return [pktId % 3 === 0 ? 'm2_2' : 'm2_1'];
+    if (edgeId === 'bridge_nic')  return ['nic'];
+    if (edgeId === 'bridge_usb')  return ['usb'];
+    if (edgeId === 'ram_bridge')  return ['dmi', pktId % 2 === 0 ? 'ddr_a' : 'ddr_b'];
+    if (edgeId === 'cpu_bridge')  return ['dmi'];
+    return ['ddr_a'];
+  }
+
+  function traceMatchesFilter(trace) {
+    return state.moboBusFilter === 'all' || trace.groups.includes(state.moboBusFilter);
+  }
+
+  function setLayoutMode(mode) {
+    state.layoutMode = mode === 'mobo' ? 'mobo' : 'diagram';
+    const isMobo = state.layoutMode === 'mobo';
+    dom.stage.classList.toggle('hidden', isMobo);
+    dom.moboView.classList.toggle('hidden', !isMobo);
+    dom.btnLayout.textContent = isMobo ? 'Layout: Motherboard' : 'Layout: Diagram';
+    dom.busHint.textContent = isMobo
+      ? 'ATX Topology: Dual-Ch DDR5 · CPU PCIe · DMI ↔ PCH'
+      : (state.busMode ? 'Protocols: DDR5 · PCIe Gen4/5 · DMA · IRQ' : 'Paths: DDR5 · PCIe x16 · DMA · IRQ');
+    if (isMobo) {
+      drawMobo();
+    } else {
+      geometryDirty = true;
+      drawBuses();
+    }
+  }
+
+  function updateMoboSvgState() {
+    const live = state.liveMode && state.liveData;
+    const d = live ? state.liveData : null;
+    const cpuPct = d ? Math.round(d.cpu.overall_pct) : Math.round(state.cores.reduce((s, c) => s + (c.stage !== 'IDLE' ? 100 : c.busyHist * 40), 0) / state.cores.length);
+    const ramPct = d ? Math.round(d.ram.used_pct) : state.ramUsedPct;
+    const gpuPct = d ? (d.gpu && d.gpu.available ? Math.round(d.gpu.util_pct) : 0) : Math.round(state.gpuLoad);
+    const activeLanes = (d && d.gpu && d.gpu.pcie_width) ? Math.min(16, Math.max(1, d.gpu.pcie_width)) : 16;
+    const pcieText = (d && d.gpu && d.gpu.pcie_label) ? d.gpu.pcie_label : 'PCIe x16';
+
+    dom.moboCpuPct.textContent = `${cpuPct}%`;
+    dom.moboRamPct.textContent = `${ramPct}%`;
+    dom.moboGpuVal.textContent = d && d.gpu && !d.gpu.available ? 'N/A' : `${gpuPct}%`;
+    dom.moboGpuName.textContent = (d && d.gpu && d.gpu.name ? d.gpu.name.slice(0, 28) : 'PCIe SLOT 1 · GRAPHICS CARD');
+    dom.moboGpuSub.textContent = `${activeLanes}/16 lanes active`;
+    dom.moboLaneReadout.textContent = `GPU Slot: ${pcieText} · Dual-Ch DDR5 (${ramPct}%)`;
+    dom.moboNvme1Val.textContent = d ? `R ${d.disk.read_mb_s.toFixed(1)}M` : (state.deviceStates.nvme !== 'IDLE' ? state.deviceStates.nvme : 'CPU PCIe x4');
+    dom.moboNicVal.textContent = d ? fmtBytesRate(d.net.rx_kb_s + d.net.tx_kb_s) : (state.deviceStates.nic !== 'IDLE' ? state.deviceStates.nic : '2.5GbE');
+
+    // Light up CPU die cores inside LGA socket
+    const corePcts = d ? (d.cpu.per_core || [cpuPct]) : state.cores.map(c => c.stage !== 'IDLE' ? 85 : c.busyHist * 35);
+    moboCoreDieEls.forEach((el, i) => {
+      const pct = corePcts[i % corePcts.length] || 0;
+      el.setAttribute('fill', pct >= 12 ? `color-mix(in srgb, ${pct >= 70 ? 'var(--warning)' : 'var(--primary)'} ${Math.round(18 + Math.min(100, pct) * 0.6)}%, var(--card))` : 'var(--card)');
+    });
+
+    // Dual-channel DIMM fill pulse
+    const dimmFill = `color-mix(in srgb, var(--chart-2) ${Math.round(14 + ramPct * 0.45)}%, var(--card))`;
+    dom.moboDimmA2.setAttribute('fill', dimmFill);
+    dom.moboDimmB2.setAttribute('fill', dimmFill);
+
+    // Physical PCIe slot lane pins (RTX 4060 Ti lights 8 of 16 pins!)
+    moboLaneEls.forEach((el, i) => {
+      const on = i < activeLanes;
+      el.setAttribute('fill', on ? (gpuPct > 10 ? 'var(--chart-3)' : 'color-mix(in srgb, var(--chart-3) 55%, var(--card))') : 'var(--background)');
+      el.setAttribute('stroke', on ? 'var(--chart-3)' : 'var(--border)');
+      el.setAttribute('opacity', on ? '1' : '0.35');
+    });
+  }
+
+  function drawMobo() {
+    if (state.layoutMode !== 'mobo') return;
+    updateMoboSvgState();
+    const rect = dom.moboStage.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width));
+    const h = Math.max(1, Math.floor(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (dom.moboCanvas.width !== w * dpr || dom.moboCanvas.height !== h * dpr) {
+      dom.moboCanvas.width = w * dpr;
+      dom.moboCanvas.height = h * dpr;
+    }
+    const sx = w / 1000;
+    const sy = h / 660;
+    moboCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    moboCtx.clearRect(0, 0, w, h);
+
+    // Highlight active/filtered copper bus traces
+    MOBO_TRACES.forEach(tr => {
+      const match = traceMatchesFilter(tr);
+      const isFiltered = state.moboBusFilter !== 'all';
+      const c = colorForKind(tr.kind);
+      const activeGlow = tr.id === 'gpu_pcie' && state.gpuLoad > 8 || (tr.id === 'ddr_a' || tr.id === 'ddr_b') && state.ramUsedPct > 0 && isFiltered;
+      if (!match && !isFiltered) return;
+
+      moboCtx.save();
+      moboCtx.beginPath();
+      moboCtx.moveTo(tr.pts[0].x * sx, tr.pts[0].y * sy);
+      for (let i = 1; i < tr.pts.length; i++) moboCtx.lineTo(tr.pts[i].x * sx, tr.pts[i].y * sy);
+      if (state.moboBusFilter === 'irq' && tr.groups.includes('irq')) moboCtx.setLineDash([6, 4]);
+      moboCtx.lineWidth = (match && isFiltered) || activeGlow ? (tr.id === 'dmi' || tr.id === 'gpu_pcie' ? 4.5 : 3) : 1.5;
+      moboCtx.strokeStyle = match ? c : theme.border;
+      moboCtx.globalAlpha = match ? (isFiltered ? 0.92 : 0.42) : 0.12;
+      moboCtx.stroke();
+      moboCtx.restore();
+    });
+
+    // Subtle traveling pulses on active dual-channel DDR5 + DMI traces even between packet spawns
+    const phase = (state.simTime * 0.9) % 1;
+    if (traceMatchesFilter(MOBO_TRACE_MAP.ddr_a) && (state.moboBusFilter === 'ddr' || state.moboBusFilter === 'all')) {
+      [MOBO_TRACE_MAP.ddr_a, MOBO_TRACE_MAP.ddr_b].forEach((tr, idx) => {
+        const pt = pointAlong(tr.pts, (phase + idx * 0.5) % 1);
+        moboCtx.fillStyle = theme.mem;
+        moboCtx.globalAlpha = 0.72;
+        moboCtx.beginPath();
+        moboCtx.arc(pt.x * sx, pt.y * sy, 3.6, 0, Math.PI * 2);
+        moboCtx.fill();
+      });
+      moboCtx.globalAlpha = 1;
+    }
+
+    // Draw moving packets from the shared simulation / live telemetry engine along exact PCB traces!
+    state.packets.forEach(p => {
+      const traceIds = moboTracesForEdge(p.edgeId, p.id);
+      traceIds.forEach(tid => {
+        const tr = MOBO_TRACE_MAP[tid];
+        if (!tr || !traceMatchesFilter(tr)) return;
+        const frac = p.dir === 1 ? p.t : 1 - p.t;
+        const pos = pointAlong(tr.pts, frac);
+        const c = colorForKind(p.kind);
+        const px = pos.x * sx, py = pos.y * sy;
+        const txt = p.label || tagForKind(p.kind);
+
+        moboCtx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const pw = Math.max(22, moboCtx.measureText(txt).width + 8);
+        const ph = 16;
+
+        moboCtx.globalAlpha = 0.25;
+        moboCtx.fillStyle = c;
+        moboCtx.beginPath();
+        moboCtx.roundRect(px - pw / 2 - 2, py - ph / 2 - 2, pw + 4, ph + 4, 10);
+        moboCtx.fill();
+
+        moboCtx.globalAlpha = 1;
+        moboCtx.beginPath();
+        moboCtx.roundRect(px - pw / 2, py - ph / 2, pw, ph, 8);
+        moboCtx.fill();
+        moboCtx.fillStyle = theme.isLight ? '#ffffff' : '#0f172a';
+        moboCtx.textAlign = 'center';
+        moboCtx.textBaseline = 'middle';
+        moboCtx.fillText(txt, px, py + 0.5);
+      });
+    });
   }
 
   function renderLog() {
@@ -1909,7 +2415,11 @@
   });
   dom.btnStep.disabled = state.playing;
   dom.btnStep.addEventListener('click', () => {
-    if (!state.playing) { stepSim(0.18); renderUI(); drawBuses(); drawDisplay(); drawAllSparks(); }
+    if (!state.playing) {
+      stepSim(0.18);
+      if (state.layoutMode === 'mobo') drawMobo();
+      else { renderUI(); drawBuses(); drawDisplay(); drawAllSparks(); }
+    }
   });
   dom.speedSlider.addEventListener('input', () => {
     state.speed = parseFloat(dom.speedSlider.value);
@@ -1921,11 +2431,31 @@
     dom.btnAuto.style.borderColor = state.autoTraffic ? theme.job : theme.border;
     dom.btnAuto.style.color = state.autoTraffic ? theme.job : theme.muted;
   });
+  dom.btnLayout.addEventListener('click', () => {
+    setLayoutMode(state.layoutMode === 'mobo' ? 'diagram' : 'mobo');
+  });
+  moboFilterBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.moboBusFilter = btn.getAttribute('data-bus-filter');
+      moboFilterBtns.forEach(b => b.classList.toggle('is-active', b === btn));
+      drawMobo();
+    });
+  });
+  moboNodeEls.forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      state.selectedNode = el.getAttribute('data-mobo-node');
+      renderInspector();
+      drawMobo();
+    });
+  });
   dom.btnView.addEventListener('click', () => {
     state.busMode = !state.busMode;
     dom.btnView.textContent = `Mode: ${state.busMode ? 'Bus Tech' : 'Guided'}`;
-    dom.busHint.textContent = state.busMode ? 'Protocols: DDR5 · PCIe Gen4/5 · DMA · IRQ' : 'Paths: DDR5 · PCIe x16 · DMA · IRQ';
-    drawBuses();
+    dom.busHint.textContent = state.layoutMode === 'mobo'
+      ? 'ATX Topology: Dual-Ch DDR5 · CPU PCIe · DMI ↔ PCH'
+      : (state.busMode ? 'Protocols: DDR5 · PCIe Gen4/5 · DMA · IRQ' : 'Paths: DDR5 · PCIe x16 · DMA · IRQ');
+    if (state.layoutMode === 'mobo') drawMobo(); else drawBuses();
   });
   dom.btnReset.addEventListener('click', () => {
     state.queue = []; state.jobs = []; state.packets = []; timers.length = 0;
@@ -1935,7 +2465,7 @@
     state.cores.forEach(c => Object.assign(c, { stage: 'IDLE', jobId: null, label: '', timer: 0 }));
     state.ramCells.forEach((c, i) => { c.role = RAM_KINDS[i]; c.heat = 0; });
     sig.queue = ''; sig.active = ''; sig.gpuMeta = '';
-    renderLog(); renderUI(); drawBuses(); drawDisplay(); drawAllSparks();
+    renderLog(); renderUI(); drawBuses(); drawMobo(); drawDisplay(); drawAllSparks();
     if (!state.liveMode) launchWorkload('game');
   });
   dom.btnClearLog.addEventListener('click', () => { state.log = []; renderLog(); });
@@ -1949,7 +2479,8 @@
     btn.addEventListener('click', () => {
       if (state.liveMode) setSourceMode(false);
       launchWorkload(btn.getAttribute('data-workload'));
-      renderUI(); drawBuses();
+      renderUI();
+      if (state.layoutMode === 'mobo') drawMobo(); else drawBuses();
     });
   });
 
@@ -1972,10 +2503,11 @@
     });
   });
 
-  window.addEventListener('themechange', () => { readTheme(); drawBuses(); drawDisplay(); drawAllSparks(); });
-  const ro = new ResizeObserver(() => { geometryDirty = true; drawBuses(); drawDisplay(); drawAllSparks(); });
+  window.addEventListener('themechange', () => { readTheme(); drawBuses(); drawMobo(); drawDisplay(); drawAllSparks(); });
+  const ro = new ResizeObserver(() => { geometryDirty = true; drawBuses(); drawMobo(); drawDisplay(); drawAllSparks(); });
   ro.observe(dom.stage);
-  window.addEventListener('resize', () => { geometryDirty = true; drawBuses(); drawDisplay(); drawAllSparks(); });
+  ro.observe(dom.moboStage);
+  window.addEventListener('resize', () => { geometryDirty = true; drawBuses(); drawMobo(); drawDisplay(); drawAllSparks(); });
 
   // ===== Main Loop (pauses cleanly when tab is hidden) =====
   let lastTs = performance.now();
@@ -1985,10 +2517,14 @@
     lastTs = ts;
     if (!document.hidden) {
       if (state.playing) stepSim(rawDt * state.speed);
-      renderUI();
-      drawBuses();
-      drawDisplay();
-      if (ts - lastSparkTs >= 250) { lastSparkTs = ts; drawAllSparks(); }
+      if (state.layoutMode === 'mobo') {
+        drawMobo();
+      } else {
+        renderUI();
+        drawBuses();
+        drawDisplay();
+        if (ts - lastSparkTs >= 250) { lastSparkTs = ts; drawAllSparks(); }
+      }
     }
     requestAnimationFrame(frame);
   }

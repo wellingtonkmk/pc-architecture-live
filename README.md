@@ -18,6 +18,7 @@ Includes a lightweight **Windows 11 localhost collector** (`win11_collector.py`)
 
 ## Key Features
 
+- **ATX Motherboard Layout Mode (`Layout: Motherboard`):** Interactive bus-level PCB schematic showing **Dual-Channel DDR5 (`CH-A A1/A2` + `CH-B B1/B2`)**, **CPU-direct PCIe** (`GPU` slot with **live physical x8/x16 lane pins** + `M.2_1` NVMe), the **`DMI 4.0 x8`** link to the **PCH Chipset**, and chipset-routed **`M.2_2`**, **`PCIe x4`**, **`SATA 1–4`**, **`2.5GbE NIC`**, and **`USB 3.2 / Audio / IRQ`** lines — plus one-click bus filters (`All`, `DDR5 Dual-Ch`, `CPU PCIe`, `DMI ↔ PCH`, `DMA Path`, `IRQ Lines`).
 - **Low-overhead frontend:** Cached DOM refs and bus anchor geometry (recomputed only on resize), dirty-checked updates that preserve tooltips, outer-halo packet rendering (no slow `shadowBlur`), and automatic pause when the browser tab is hidden.
 - **SSE Live Streaming + Reconnect:** Streams updates over `/api/stream` (with `/api/metrics` fallback), displays a `Reconnecting…` indicator if the collector stops, and auto-throttles background collector loops after 15 s with no open client.
 - **60-sample sparklines:** Live rolling history charts inside CPU, RAM, GPU, NVMe SSD, Network, and Interrupt cards.
