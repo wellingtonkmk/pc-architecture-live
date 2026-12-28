@@ -1,45 +1,227 @@
 # Live PC Architecture Flow
 
-An interactive visualizer showing how a computer's CPU receives jobs (OS scheduler, system calls, hardware interrupts) and how L1/L2/L3 cache, DDR5 RAM, PCIe, GPU, and I/O cards (NVMe SSD, NIC, USB) work together in real time.
+An interactive visualizer showing how a computer's CPU receives jobs (OS scheduler, system calls, hardware interrupts) and how L1/L2/L3 cache, dual-channel DDR5 RAM, PCIe, GPU, and I/O cards (NVMe SSD, NIC, USB) work together in real time—from high-level block flow down to individual silicon pipeline stages, DRAM timing waveforms, PCIe packet layers, and MSI-X interrupts.
 
 Includes a lightweight **Windows 11 localhost collector** (`win11_collector.py`) with direct **`pynvml`** telemetry for NVIDIA cards (such as the **RTX 4060 Ti**), automatic **`nvidia-smi`** fallback, and persistent **`typeperf.exe`** streaming for **AMD, Intel, and universal GPUs**.
 
+---
+
 ## Quick Start (Windows 11)
 
-1. Double-click **`start_visualizer.bat`**, or run manually:
+1. **Double-click `start_visualizer.bat`**, or run manually:
    ```powershell
    python -m pip install psutil
    # Optional (recommended for NVIDIA RTX 4060 Ti — <1 ms C-API, zero subprocess spawn):
    python -m pip install nvidia-ml-py
    python win11_collector.py
    ```
-2. Your browser opens to `http://127.0.0.1:8765/`.
-3. Toggle **Source: Live PC** ↔ **Source: Sim** in the top bar anytime.
+2. Your default browser opens to **`http://127.0.0.1:8765/`**.
+3. Toggle **`Source: Live PC`** ↔ **`Source: Sim`** in the top bar anytime.
 
-## Key Features
+**CLI options:**
+```powershell
+python win11_collector.py --port 8765 --no-browser
+```
 
-- **ATX Motherboard Layout Mode (`Layout: Motherboard`):** Interactive bus-level PCB schematic showing **Dual-Channel DDR5 (`CH-A A1/A2` + `CH-B B1/B2`)**, **CPU-direct PCIe** (`GPU` slot with **live physical x8/x16 lane pins** + `M.2_1` NVMe), the **`DMI 4.0 x8`** link to the **PCH Chipset**, and chipset-routed **`M.2_2`**, **`PCIe x4`**, **`SATA 1–4`**, **`2.5GbE NIC`**, and **`USB 3.2 / Audio / IRQ`** lines — plus one-click bus filters (`All`, `DDR5 Dual-Ch`, `CPU PCIe`, `DMI ↔ PCH`, `DMA Path`, `IRQ Lines`).
-- **Deep Dive Silicon & Protocol Labs (`Layout: Deep Dive`):** 4 interactive labs going all the way down to the silicon and wire level:
-  1. **CPU Pipeline:** Out-of-order superscalar core (`I-Cache → Branch Predictor → x86 Decode → μOp Cache → Rename/RAT → ROB → Scheduler → 6 Execution Ports`) with live μOps, **`Inject Branch Miss`** pipeline flush, **`Force L3 Miss`**, and log-scale latency ladder (`L1D ~1 ns` → `NVMe ~60 µs`).
-  2. **DDR5 Timing:** 4× 32-bit sub-channels (`128-bit` dual-channel), Bank Groups (`BG0–BG3`), and live **`PRE/tRP/ACT/tRCD/RD/tCL/BL16`** waveform comparing **Row HIT (~14 ns)** vs **Row MISS (~46 ns)**.
-  3. **PCIe Stack:** `TLP → DLLP (SEQ/LCRC/ACK/Credits) → PHY (128b/130b)` with live lane striping and exact bandwidth math (`pcie_max_gb_s` from `win11_collector.py`, e.g., **RTX 4060 Ti `Gen4 x8 = 15.75 GB/s uni / 31.51 GB/s bi`** vs `x16` / `Gen5 x4`).
-  4. **DMA & MSI-X:** Zero-copy NVMe/NIC **Submission Queue (`SQ`)**, **MMIO Doorbell**, **DMA Data Buffer**, **Completion Queue (`CQ`)**, and **`MSI-X` MWr TLP to Local APIC (`0xFEE0_0000`) → Kernel ISR → DPC**.
-- **Low-overhead frontend:** Cached DOM refs and bus anchor geometry (recomputed only on resize), dirty-checked updates that preserve tooltips, outer-halo packet rendering (no slow `shadowBlur`), and automatic pause when the browser tab is hidden.
-- **SSE Live Streaming + Reconnect:** Streams updates over `/api/stream` (with `/api/metrics` fallback), displays a `Reconnecting…` indicator if the collector stops, and auto-throttles background collector loops after 15 s with no open client.
-- **60-sample sparklines:** Live rolling history charts inside CPU, RAM, GPU, NVMe SSD, Network, and Interrupt cards.
-- **Click-to-inspect processes:** Click any active Windows app pill in the OS Scheduler card to view PID, CPU %, working-set RAM, thread count, and per-process disk Read/Write KB/s.
-- **Per-disk & per-NIC selectors:** Switch between `All Drives` / individual drives and `All Interfaces` / individual NICs right inside the NVMe and Network cards.
-- **RTX 4060 Ti & all-GPU support:**
-  - **`pynvml` / `nvidia-smi`:** Core %, Memory Controller %, VRAM used/total (with warning color at ≥85% / ≥94%), temp (°C), power draw/limit (W), core/mem/video clocks (MHz), **NVENC/NVDEC** engines, throttle flags, fan % (Zero-RPM `0%` aware), P-state (`P0`/`P8`), and live **PCIe Gen & link width** (e.g., `PCIe Gen4 x8` on RTX 4060 Ti). Automatically picks the primary discrete GPU on multi-GPU systems and falls back to a basic query on older drivers.
-  - **AMD / Intel / Fallback:** Persistent Windows `typeperf.exe` stream for 3D, Video Decode, Video Encode, and Dedicated VRAM (with PowerShell fallback).
-- **Offline CSS fallback:** Serves `offline.css` automatically if the Tailwind script cannot be reached on an offline PC.
+**Standalone Simulation Mode (no Python required):**
+Open `pc_architecture_live.html` directly in any modern browser to explore all three views and trigger sample workloads (`Game Frame`, `Load File (SSD)`, `Net Packet`, `Save File`, `Key / Mouse`, `Compile Task`).
 
-> **Note on OS-private metrics:** L1/L2/L3 cache hit rates and raw physical PCIe packets are not exposed to standard Windows user-mode APIs, so cache hit rate displays as `OS N/A` in Live mode and bus animations represent real throughput and activity.
+---
 
-## Privacy & Security
+## The 3 Interactive Layout Modes
 
-- Binds strictly to **`127.0.0.1`** (localhost only).
-- All routes (`/`, `/offline.css`, `/api/stream`, `/api/metrics`, `/api/health`) are read-only with a strict basename allowlist.
+Click the **`Layout`** button in the top bar to cycle between three zoom levels—all share the same **Playback (`Pause`/`Play`/`Step`/`Speed`)**, **Inspector panel**, **Live Event Trace**, and **Live Windows 11 telemetry**:
+
+| Mode | What it shows | Best for |
+|---|---|---|
+| **`Layout: Diagram`** | High-level job flow across OS Scheduler, CPU cores, L3 cache, RAM, PCIe hub, GPU, and I/O cards with 60-sample sparklines and per-disk/NIC selectors. | Seeing the big picture & watching your live Windows 11 apps/metrics. |
+| **`Layout: Motherboard`** | Authentic **ATX PCB layout** showing **Dual-Channel DDR5 (`CH-A A1/A2 ★` & `CH-B B1/B2 ★`)**, CPU-direct **`PCIe Slot 1` (live x8/x16 lane pins)** + **`M.2_1`**, **`DMI 4.0 x8 → PCH`**, and chipset-routed **`M.2_2`**, **`PCIe x4`**, **`SATA 1–4`**, **`2.5GbE NIC`**, and **`USB 3.2 / Audio / IRQ`**. | Understanding *physical* routing: what connects directly to the CPU vs. through the chipset. |
+| **`Layout: Deep Dive`** | 4 interactive silicon & wire-level protocol labs (`1. CPU Pipeline`, `2. DDR5 Timing`, `3. PCIe Stack`, `4. DMA & MSI-X`). | Understanding *how* CPUs, DRAM, PCIe, DMA, and interrupts actually work under the hood. |
+
+---
+
+## Deep Dive Mode Guide (Understanding Every Lab)
+
+Click **`Layout: Deep Dive`** and use the 4 tabs along the top of the canvas. **Click any box** inside a lab to open its technical breakdown in the right-hand Inspector panel.
+
+### 1. CPU Pipeline — Out-of-Order Superscalar Core
+
+Modern CPUs do not execute one instruction start-to-finish before starting the next. They split complex x86-64 instructions into tiny RISC-like **micro-operations (μOps)**, predict branches ahead of time, execute ready μOps **out of order**, and commit results strictly **in order** so programs stay correct.
+
+```mermaid
+flowchart LR
+  IC["I-Cache\n(32 KB)"] --> BP["Branch Predictor\n(TAGE / BTB)"]
+  BP --> DEC["x86 Decode\n(4-6 wide)"]
+  DEC --> DSB["uOp Cache\n(DSB)"]
+  DSB --> RAT["Rename / RAT\n(16 -> 200+ regs)"]
+  RAT --> ROB["Reorder Buffer\n(256-512 ops)"]
+  ROB --> RS["Scheduler / RS"]
+  RS --> P["Execution Ports\nALU0/1 · AVX · AGU · Br"]
+```
+
+| Block | Role | Key Spec |
+|---|---|---|
+| **I-Cache (32 KB)** | Feeds raw machine-code bytes every cycle so the front-end doesn't stall. | ~1 ns access |
+| **Branch Predictor (TAGE / BTB)** | Guesses which way `if`/`else` jumps will go *before* they execute. | 97–99% accurate; miss costs **~15–20 cycles** |
+| **x86 Decode** | Converts variable-length x86 instructions (1–15 bytes) into uniform μOps. | 4–6 instructions/cycle |
+| **μOp Cache (DSB)** | Caches already-decoded μOps for hot loops so decoders can save power. | ~2K–4K μOps/core |
+| **Rename / RAT** | Maps 16 architectural registers onto 200+ physical registers to remove false data dependencies. | Enables true parallelism |
+| **Reorder Buffer (ROB)** | Holds every in-flight speculative μOp and retires them in original program order. | Instant rollback on mispredict |
+| **Scheduler / RS** | Dispatches μOps to free execution ports the instant their inputs are ready. | Hides cache latency |
+| **6 Execution Ports** | **`ALU 0/1`** (integer/shift/bit), **`AVX / FPU`** (256-bit SIMD), **`AGU-Load` / `AGU-Store`** (cache addresses), **`Branch`** (verifies prediction). | Run in parallel each cycle |
+
+**Interactive buttons to try:**
+- **`Inject Branch Miss`**: Simulates a mispredicted branch—highlights the front-end and OoO stages in red/amber, discards wrong-path speculative μOps, and logs the ~18-cycle recovery penalty.
+- **`Force L3 Miss`**: Fires a cache-miss pulse down the **Memory Hierarchy Latency Ladder** from `L1D` → `L2` → `L3` → `DDR5`.
+
+**Why the latency ladder is log-scaled (human-time analogy):**
+If **1 CPU clock / L1 hit (~1 ns)** felt like **1 second**:
+- **`L1D · 48 KB` (~1 ns)** = 1 second (already on your desk)
+- **`L2 · 1–2 MB` (~4 ns)** = 4 seconds (arm's reach)
+- **`L3 · 32 MB` (~14 ns)** = 14 seconds (down the hallway)
+- **`DDR5 RAM` (~75 ns)** = **1.25 minutes** (walking across the building)
+- **`NVMe SSD` (~60 µs)** = **~16.7 hours** (flying across the country!)
+
+That gap is why CPU caches, branch prediction, out-of-order execution, and DMA exist.
+
+---
+
+### 2. DDR5 Timing — Sub-Channels, Bank Groups & Waveforms
+
+A classic misconception is that RAM is one flat array of bytes. In reality, DDR5 splits each 64-bit DIMM into **two independent 32-bit sub-channels**, so a Dual-Channel kit (`A2 + B2`) forms **4 × 32-bit sub-channels (128-bit total)**. Each sub-channel is organized into **Bank Groups (`BG0–BG3`)**, and each bank holds a 2D grid of rows and columns with a fast **Row Buffer**.
+
+**Timing symbols on the waveform:**
+
+| Signal / Term | Meaning |
+|---|---|
+| **`CLK`** | Differential memory clock governing command and burst timing. |
+| **`PRE` + `tRP`** | **Precharge** — closes the currently open row inside a bank and waits **`tRP`** before opening another. |
+| **`ACT` + `tRCD`** | **Activate** — copies the requested row into the bank's sense amplifiers (Row Buffer) and waits **`tRCD`**. |
+| **`RD` + `tCL`** | **Read + CAS Latency (`tCL`)** — picks the starting column and waits `tCL` before the first data beat appears. |
+| **`BL16`** | **Burst Length 16** — streams 16 beats over a 32-bit sub-channel = **64 bytes** (one complete CPU cache line!). |
+| **`DQ`** | Data lines carrying the alternating high-speed burst beats. |
+
+**Interactive buttons to try:**
+- **`Row HIT (~14ns)`**: The requested row is *already open* in the bank's Row Buffer, so the controller skips `PRE` and `ACT` and goes straight to **`RD → tCL → BL16`**.
+- **`Row MISS (~46ns)`**: The wrong row is open, forcing the slow **`PRE → tRP → ACT → tRCD → RD → tCL → BL16`** sequence (~3× slower!).
+- **`Dual-Ch Burst`**: Interleaves requests across all **4 × 32-bit sub-channels** (`A0`, `A1`, `B0`, `B1`) in parallel to maximize real-world throughput.
+
+---
+
+### 3. PCIe Stack — `TLP → DLLP → PHY` & Live Lane Striping
+
+PCIe is **not** a shared parallel ribbon cable—it is a layered, packet-switched, point-to-point serial network running right across your motherboard PCB. Every command to your GPU or NVMe drive is wrapped through 3 protocol layers before hitting the copper wires:
+
+```mermaid
+flowchart TB
+  L3["Layer 3 · TLP (Transaction Layer Packet)\nHeader (12-16 B) + Payload (up to MPS) + ECRC (4 B)"]
+  L2["Layer 2 · DLLP (Data Link Layer)\nSeq# (2 B) + Wrapped TLP + LCRC (4 B) · ACK/NAK & Flow Credits"]
+  L1["Layer 1 · PHY (Physical Layer)\n128b/130b Encoding · Scrambling · Striped across x4 / x8 / x16 Lanes"]
+  L3 --> L2 --> L1
+```
+
+- **Layer 3 — `TLP` (Transaction Layer):** Creates logical packets like **`MRd32`** (memory read), **`MWr64`** (DMA memory write), **`CplD`** (completion with data), or **`MSI-X`** (interrupt). Consumer PCs usually use a **256 B Max Payload Size (MPS)**.
+- **Layer 2 — `DLLP` (Data Link Layer):** Adds a sequence number (`SEQ#`) and 32-bit link checksum (`LCRC`). Receivers return **`ACK` / `NAK` DLLPs** (auto-retrying corrupted packets) and advertise **flow-control credits** so senders never overflow buffers.
+- **Layer 1 — `PHY` (Physical Layer):** Encodes bytes using **`8b/10b`** (Gen1/2, 80% efficient) or **`128b/130b`** (Gen3–6, ~98.5% efficient), scrambles bits to reduce EMI, and **stripes bytes (`B0`, `B1`, `B2`…) simultaneously** across every active lane (`L00`–`L07` for `x8`, `L00`–`L15` for `x16`).
+
+**Exact unidirectional bandwidth formula used by `win11_collector.py` (`_pcie_bandwidth_gb_s`):**
+$$\text{GB/s (unidirectional)} = \frac{\text{GT/s per lane} \times \text{Width} \times \text{Encoding Efficiency}}{8}$$
+
+| Link | Speed / Lane | Encoding | Unidirectional | Bidirectional | Where you see it |
+|---|---|---|---|---|---|
+| **`PCIe Gen1 x8`** | 2.5 GT/s | `8b/10b` (80%) | **2.00 GB/s** | 4.00 GB/s | **RTX 4060 Ti idle (`P8`)** power-saving link |
+| **`PCIe Gen3 x16`** | 8.0 GT/s | `128b/130b` (98.5%) | **15.75 GB/s** | 31.51 GB/s | Older GPUs (e.g., GTX 1060 / RTX 2060) |
+| **`PCIe Gen4 x8`** | 16.0 GT/s | `128b/130b` (98.5%) | **15.75 GB/s** | 31.51 GB/s | **RTX 4060 Ti under load (`P0`)** |
+| **`PCIe Gen4 x16`** | 16.0 GT/s | `128b/130b` (98.5%) | **31.51 GB/s** | 63.02 GB/s | Full-width Gen4 GPUs |
+| **`PCIe Gen5 x4`** | 32.0 GT/s | `128b/130b` (98.5%) | **15.75 GB/s** | 31.51 GB/s | Gen5 NVMe SSDs |
+
+**Interactive buttons to try:**
+- **`Send MWr64 DMA`**: Wraps a 256-byte DMA payload, increments `SEQ#`, decrements flow credits, and triggers `ACK DLLP ✓`.
+- **`Send GPU Draw`**: Sends a `MWr32` command-list packet to the GPU BAR.
+- **`Fire MSI-X`**: Demonstrates a **4-byte `MSI-X` write** targeting `0xFEE0_0000` (highlighted in amber across the active lanes!).
+- **`Cycle x8/x16/x4`**: Compares your live GPU's negotiated width with `Gen4 x8`, `Gen4 x16`, and `Gen5 x4` directly on the lane array (`L00–L15`).
+
+---
+
+### 4. DMA & MSI-X — Zero-Copy Ring Buffers & Interrupt Anatomy
+
+High-speed NVMe SSDs and 2.5GbE/10GbE NICs do **not** ask the CPU to copy every byte or watch a physical interrupt wire. Instead, the OS driver and the device share circular **ring buffers in system RAM** and communicate using **Memory-Mapped I/O (MMIO) Doorbells** and **MSI-X** packets.
+
+**The 5-step lifecycle shown in the lab:**
+1. **CPU writes to `SQ` + rings Doorbell:** The CPU places a lightweight command descriptor in the **Submission Queue (`SQ`)** in RAM, bumps the `Tail (T)` index, and writes that index to the device's **MMIO Doorbell** register.
+2. **Device fetches descriptor:** The NVMe/NIC **DMA Engine** pulls the command from `SQ` over PCIe (`MRd TLP → CplD`) and advances `Head (H)`.
+3. **Zero-copy DMA transfer:** The device streams the actual data (e.g., 64 KB file chunk or network frame) **straight into pinned RAM pages** (`MWr64 TLP`). **The CPU stays completely free** to run other apps.
+4. **Completion Queue + `MSI-X`:** The device writes a status entry into the **Completion Queue (`CQ`)**, then fires **MSI-X**—which is **not a physical interrupt pin**, but a tiny 4-byte PCIe `MWr` memory write directly to the CPU's **Local APIC address (`0xFEE0_0000`)**.
+5. **Windows Kernel `ISR → DPC`:** The Local APIC interrupts a CPU core; the driver's tiny **ISR** (Interrupt Service Routine, top-half) acknowledges the interrupt in microseconds, queues a **DPC** (Deferred Procedure Call, bottom-half) to process the buffer, and wakes your waiting application.
+
+**Interactive buttons to try:**
+- **`Step Stage`**: Walk through Steps 1 → 5 manually at your own pace while watching `Head (H)` / `Tail (T)` pointers advance.
+- **`Auto: ON/OFF`**: Toggle continuous step cycling.
+- **`Reset Ring`**: Resets pointers back to Step 1.
+
+---
+
+## Motherboard Layout Mode Quick Reference
+
+In **`Layout: Motherboard`**, you can see **why** slot choice matters on a real ATX board:
+- **Dual-Channel DDR5:** Installing sticks in **`A2 ★` + `B2 ★`** enables full **128-bit interleaved bandwidth** across `CH-A` and `CH-B` (daisy-chained under `CH-A`).
+- **CPU-Direct slots (`M.2_1` & `PCIe Slot 1`):** Wired straight into the CPU's **PCIe Root Complex** for minimum latency. The 16 lane pins inside `PCIe Slot 1` dynamically light up to match your live GPU's negotiated width (e.g., **8/16 pins lit** on an RTX 4060 Ti).
+- **Chipset-routed slots (`M.2_2`, `PCIe x4`, `SATA 1–4`, `2.5GbE NIC`, `USB 3.2 / Audio`):** Multiplexed by the **PCH Chipset** and share the upstream **`DMI 4.0 x8`** link to the CPU and RAM.
+- **Bus Filters:** Click **`All`**, **`DDR5 Dual-Ch`**, **`CPU PCIe`**, **`DMI ↔ PCH`**, **`DMA Path`**, or **`IRQ Lines`** to isolate a single bus family.
+
+---
+
+## Live Windows 11 Telemetry (RTX 4060 Ti & All GPUs)
+
+| Component | Real Live Data Collected | Notes |
+|---|---|---|
+| **OS Scheduler** | Top 6 active Windows processes (`pid`, `name`, `cpu_pct`, `mem_mb`, `threads`, `io_read_kb_s`, `io_write_kb_s`). | Click any process pill to inspect it in the right panel. |
+| **CPU** | Overall & per-core %, GHz clock, `interrupts/s`, `ctx_switches/s`, `syscalls/s`. | Auto-adapts grid up to 12 tiles/clusters for high-thread CPUs. |
+| **RAM** | Used / total GB & utilization %. | Drives Dual-Channel DIMM intensity in Motherboard mode. |
+| **Disk / NVMe** | Total & per-drive Read/Write MB/s and IOPS. | Use the dropdown inside the NVMe card to pin a single drive. |
+| **Network (NIC)** | Total & per-interface RX/TX KB/s (or MB/s) and packets/s. | Use the dropdown inside the NIC card to pin Wi-Fi vs. Ethernet. |
+| **GPU — NVIDIA** | Priority 1: **`pynvml` (`nvidia-ml-py`)** direct C-API (<1 ms, zero subprocess). Priority 2: **`nvidia-smi`** (rich → basic 5-field fallback, multi-GPU aware). | Core %, MemCtrl %, VRAM (warning ≥85% / critical ≥94%), °C, W / limit, clocks, **NVENC/NVDEC**, throttle flags, fan % (Zero-RPM `0%`), P-state (`P0`/`P8`), and live **`PCIe Gen/Width` + `pcie_max_gb_s`**. |
+| **GPU — AMD / Intel** | Persistent Windows **`typeperf.exe`** stream (PowerShell fallback). | 3D engine %, Video Decode %, Video Encode %, Dedicated VRAM GB. |
+
+> **Honest note on OS-private metrics:** L1/L2/L3 cache hit rates and raw physical PCIe packets are not exposed to standard Windows user-mode APIs. In Live mode, cache hit rate displays **`OS N/A`**, and animated bus packets reflect real measured throughput and activity.
+
+### Collector Optimizations
+- **SSE streaming (`/api/stream`)** with `/api/metrics` fallback and automatic **`Reconnecting…`** badge.
+- **Idle throttling:** Background GPU/process loops slow down after 15 s with no open browser tab.
+- **Low-overhead frontend:** Cached DOM refs and bus anchor rects (recomputed only on resize), dirty-checked DOM updates preserving hover tooltips, translucent outer halos instead of `shadowBlur`, and automatic pause when the browser tab is hidden.
+- **Offline fallback:** Loads `offline.css` automatically via `onerror` if the Tailwind script cannot be reached offline.
+
+---
+
+## Privacy, Security & API
+
+The collector binds strictly to **`127.0.0.1`** (localhost only) so nothing on your LAN/Wi-Fi can read your running processes or hardware stats. All endpoints are read-only with a strict basename allowlist:
+
+| Route | Purpose |
+|---|---|
+| `/` or `/pc_architecture_live.html` | Serves the visualizer UI |
+| `/offline.css` | Offline fallback stylesheet (allowlisted) |
+| `/api/stream` | Server-Sent Events live telemetry push (`Connection: close`) |
+| `/api/metrics` | Latest telemetry snapshot JSON (cached 0.35 s) |
+| `/api/health` | Simple `{"ok": true}` health check |
+
+---
+
+## Repository Structure
+
+```text
+pc-architecture-live/
+├── pc_architecture_live.html   # Single-file UI: Diagram, Motherboard & 4 Deep Dive labs
+├── win11_collector.py          # Localhost telemetry server (pynvml / nvidia-smi / typeperf / psutil)
+├── offline.css                 # Minimal fallback stylesheet for offline Windows 11 use
+├── start_visualizer.bat        # One-click Windows 11 launcher
+├── requirements.txt            # psutil + optional nvidia-ml-py note
+├── tests/
+│   └── test_collector.py       # Pytest suite (RTX 4060 Ti, PCIe math, multi-GPU, typeperf, SSE)
+└── .github/workflows/ci.yml    # CI: py_compile, pytest, and node --check on inline JS
+```
+
+---
 
 ## Testing & CI
 
@@ -48,4 +230,10 @@ python -m py_compile win11_collector.py tests/test_collector.py
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs Python syntax checks, `pytest`, and `node --check` on inline JavaScript on every push and pull request.
+GitHub Actions (`.github/workflows/ci.yml`) runs Python syntax checks, `pytest`, and `node --check` on the inline JavaScript on every push and pull request.
+
+## Troubleshooting
+
+- **GPU shows `win-counters` or `No sensor` on NVIDIA:** Install `python -m pip install --user nvidia-ml-py` (or check that `nvidia-smi.exe` exists in `C:\Windows\System32`). Restart `win11_collector.py` and confirm the banner prints `GPU backend: pynvml (direct C-API)`.
+- **No `PCIe Gen4` shown when idle:** Modern NVIDIA cards (including the **RTX 4060 Ti**) drop to **`PCIe Gen1 x8`** in `P8` idle mode to save power. Open a game or GPU workload and watch it jump to **`PCIe Gen4 x8 (15.75 GB/s uni)`** live.
+- **Browser tab stopped updating:** Check that `win11_collector.py` is still running; the top badge switches to **`Reconnecting…`** automatically if the server stops and resumes as soon as it restarts.
