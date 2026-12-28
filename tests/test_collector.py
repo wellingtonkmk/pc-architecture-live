@@ -193,8 +193,149 @@ def test_parse_windows_specs_dual_and_single_channel():
     assert sp1["ram_channel_mode"] == "Single-Channel"
 
 
+def test_loopback_url_guard():
+    assert wc._is_loopback_url("http://127.0.0.1:8085/data.json") is True
+    assert wc._is_loopback_url("http://localhost:8085/data.json") is True
+    assert wc._is_loopback_url("http://[::1]:8085/data.json") is True
+    assert wc._is_loopback_url("http://example.com/data.json") is False
+    assert wc._is_loopback_url("file:///etc/passwd") is False
+
+
+def test_parse_sensor_value():
+    assert wc._parse_sensor_value("62.5 °C") == 62.5
+    assert wc._parse_sensor_value("95.2 W") == 95.2
+    assert wc._parse_sensor_value("1,240 RPM") == 1240.0
+    assert wc._parse_sensor_value("42,5 °C") == 42.5
+    assert wc._parse_sensor_value("N/A") is None
+
+
+def test_parse_lhm_json():
+    sample = {
+        "Text": "Computer",
+        "Children": [
+            {
+                "Text": "ASUS ROG STRIX Z790-F",
+                "ImageURL": "images_icon/mainboard.png",
+                "Children": [
+                    {
+                        "Text": "Nuvoton NCT6798D",
+                        "SensorId": "/lpc/nct6798d/0",
+                        "Children": [
+                            {
+                                "Text": "Temperatures",
+                                "Children": [
+                                    {"Text": "VRM MOS", "Value": "54.0 °C", "Type": "Temperature"},
+                                    {"Text": "Motherboard", "Value": "36.0 °C", "Type": "Temperature"},
+                                ],
+                            },
+                            {
+                                "Text": "Fans",
+                                "Children": [
+                                    {"Text": "CPU Fan", "Value": "1,180 RPM", "Type": "Fan"},
+                                    {"Text": "Case Fan #1", "Value": "0 RPM", "Type": "Fan"},
+                                ],
+                            },
+                        ],
+                    }
+                ],
+            },
+            {
+                "Text": "Intel Core i5-13600K",
+                "ImageURL": "images_icon/cpu.png",
+                "Children": [
+                    {
+                        "Text": "Temperatures",
+                        "Children": [
+                            {"Text": "CPU Package", "Value": "61.5 °C", "Type": "Temperature"},
+                        ],
+                    },
+                    {
+                        "Text": "Powers",
+                        "Children": [
+                            {"Text": "CPU Package", "Value": "88.4 W", "Type": "Power"},
+                        ],
+                    },
+                ],
+            },
+            {
+                "Text": "Samsung SSD 990 PRO 2TB",
+                "ImageURL": "images_icon/hdd.png",
+                "Children": [
+                    {
+                        "Text": "Temperatures",
+                        "Children": [
+                            {"Text": "Composite Temperature", "Value": "41.0 °C", "Type": "Temperature"},
+                            {"Text": "Warning Temperature", "Value": "84.0 °C", "Type": "Temperature"},
+                        ],
+                    }
+                ],
+            },
+            {
+                "Text": "Generic Memory",
+                "ImageURL": "images_icon/ram.png",
+                "Children": [
+                    {
+                        "Text": "Temperatures",
+                        "Children": [
+                            {"Text": "DIMM #1", "Value": "39.0 °C", "Type": "Temperature"},
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+    parsed = wc._parse_lhm_json(json.dumps(sample))
+    assert parsed["available"] is True
+    assert parsed["source"] == "lhm"
+    assert parsed["cpu_temp_c"] == 61.5
+    assert parsed["cpu_power_w"] == 88.4
+    assert parsed["vrm_temp_c"] == 54.0
+    assert parsed["motherboard_temp_c"] == 36.0
+    assert parsed["fan_rpms"] == [{"name": "CPU Fan", "rpm": 1180}]
+    assert parsed["ssd_temp_c"] == 41.0
+    assert parsed["ram_temp_c"] == 39.0
+
+
+def test_parse_hwinfo_csv_tail():
+    hdr = '"Date","Time","CPU Package [°C]","CPU Package Power [W]","VR MOS [°C]","Motherboard [°C]","CPU [RPM]","Drive Temperature [°C]","DIMM Temperature [°C]"'
+    row = '"28.12.2026","16:00:01.000","64.0","92.5","56.0","37.0","1350","43.0","40.0"'
+    parsed = wc._parse_hwinfo_csv_tail(hdr, row)
+    assert parsed["available"] is True
+    assert parsed["source"] == "hwinfo-csv"
+    assert parsed["cpu_temp_c"] == 64.0
+    assert parsed["cpu_power_w"] == 92.5
+    assert parsed["vrm_temp_c"] == 56.0
+    assert parsed["motherboard_temp_c"] == 37.0
+    assert parsed["fan_rpms"][0]["rpm"] == 1350
+    assert parsed["ssd_temp_c"] == 43.0
+    assert parsed["ram_temp_c"] == 40.0
+
+
+def test_parse_dpc_isr_and_presentmon():
+    dpc_hdr = ["(PDH-CSV 4.0)", r"\\PC\Processor(_Total)\% DPC Time", r"\\PC\Processor(_Total)\% Interrupt Time"]
+    dpc_val = ["12/28/2026 16:00:00.000", "0.42", "0.19"]
+    assert wc._parse_dpc_isr_row(dpc_hdr, dpc_val) == (0.42, 0.19)
+
+    pm_hdr = ["Application", "ProcessID", "MsBetweenPresents"]
+    assert wc._parse_presentmon_row(pm_hdr, ["Cyberpunk2077.exe", "1234", "16.67"]) == ("Cyberpunk2077.exe", 16.67)
+
+    pm_v2_hdr = ["ProcessName", "FrameTime"]
+    assert wc._parse_presentmon_row(pm_v2_hdr, ["eldenring.exe", "8.33"]) == ("eldenring.exe", 8.33)
+
+    fps, avg_ms, low_1 = wc._summarize_frame_times([10.0] * 99 + [25.0])
+    assert fps is not None and 96.0 < fps < 100.0
+    assert avg_ms == 10.15
+    assert low_1 == 40.0
+
+    # Disabled PresentMon stays idle with zero overhead
+    pm = wc.PresentMonReader(enabled=False)
+    pm.start()
+    assert pm.status == "disabled"
+    assert pm.latest()["fps"] is None
+
+
 def test_http_endpoints_and_sse_stream():
-    col = wc.TelemetryCollector()
+    col = wc.TelemetryCollector(lhm_url=None)
     srv = wc.ThreadingHTTPServer(("127.0.0.1", 0), wc.make_handler(col))
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -209,9 +350,16 @@ def test_http_endpoints_and_sse_stream():
 
         health = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2).read().decode())
         assert health["ok"] is True
+        assert "is_admin" in health
+        assert "sensors_available" in health
+        assert health["presentmon_status"] == "disabled"
 
         snap = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/metrics", timeout=2).read().decode())
         assert "specs" in snap
+        assert "access" in snap and "is_admin" in snap["access"]
+        assert "sensors" in snap and snap["sensors"]["available"] is False
+        assert "etw" in snap and snap["etw"]["presentmon_status"] == "disabled"
+        assert snap["access"]["proc_total"] == 2
         assert snap["cpu"]["core_count"] == 4
         assert len(snap["disk"]["devices"]) == 2
         assert len(snap["net"]["interfaces"]) == 1
@@ -224,7 +372,7 @@ def test_http_endpoints_and_sse_stream():
             first_line = resp.readline().decode("utf-8").strip()
             assert first_line.startswith("data: ")
             payload = json.loads(first_line[6:])
-            assert "cpu" in payload and "gpu" in payload
+            assert "cpu" in payload and "gpu" in payload and "sensors" in payload and "etw" in payload
     finally:
         col.stop()
         srv.shutdown()

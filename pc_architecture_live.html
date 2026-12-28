@@ -108,6 +108,8 @@
             <span id="source-dot" class="w-1.5 h-1.5 rounded-full bg-[var(--muted-foreground)] hidden"></span>
             <span id="source-text">Interactive Simulation</span>
           </span>
+          <span id="admin-badge" class="hidden text-xs font-mono px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]" title="Collector privilege level">Standard</span>
+          <span id="sensor-badge" class="hidden text-xs font-mono px-2 py-0.5 rounded-full border border-[var(--chart-2)] bg-[var(--card)] text-[var(--chart-2)]" title="External hardware sensor bridge">LHM</span>
         </div>
         <p class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1 max-w-2xl">
           Watch how jobs enter your CPU, hit L3 cache or RAM, drive the graphics card over PCIe, and talk to I/O cards using DMA and interrupts.
@@ -281,6 +283,7 @@
 
               <div id="cpu-cores" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
               <canvas id="spark-cpu" class="spark-canvas" aria-label="CPU utilization history"></canvas>
+              <div id="cpu-sensor-strip" class="hidden text-xs font-mono text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1"></div>
 
               <div id="node-cache" data-node="cache" class="hw-card rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs cursor-pointer">
                 <div class="flex items-center gap-2 min-w-0">
@@ -337,10 +340,10 @@
 
             <!-- 4. GPU -->
             <div id="node-gpu" data-node="gpu" class="hw-card pos-gpu rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 cursor-pointer flex flex-col gap-2 min-w-0">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-3)]">GPU</span>
-                  <h2 id="gpu-title" class="text-sm font-semibold truncate">Graphics Card (PCIe x16)</h2>
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-3)] shrink-0">GPU</span>
+                  <h2 id="gpu-title" class="text-sm font-semibold leading-tight">Graphics Card (PCIe x16)</h2>
                 </div>
                 <span id="stat-fps" class="text-xs font-mono tabular-nums text-[var(--foreground)] shrink-0">0 frames</span>
               </div>
@@ -392,8 +395,8 @@
                   <select id="disk-select" class="hidden mt-1.5 w-full text-xs font-mono rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] px-1.5 py-1" aria-label="Select disk"></select>
                 </div>
                 <canvas id="spark-disk" class="spark-canvas" aria-label="Disk throughput history"></canvas>
-                <div class="pt-1.5 border-t border-[var(--border)] flex items-center justify-between gap-1 text-xs font-mono tabular-nums">
-                  <span id="nvme-metric-label" class="text-[var(--muted-foreground)] truncate">I/O ops</span>
+                <div class="pt-1.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums">
+                  <span id="nvme-metric-label" class="text-[var(--muted-foreground)]">I/O ops</span>
                   <span id="stat-nvme" class="shrink-0">0 ops</span>
                 </div>
               </div>
@@ -410,8 +413,8 @@
                   <select id="nic-select" class="hidden mt-1.5 w-full text-xs font-mono rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] px-1.5 py-1" aria-label="Select network interface"></select>
                 </div>
                 <canvas id="spark-net" class="spark-canvas" aria-label="Network throughput history"></canvas>
-                <div class="pt-1.5 border-t border-[var(--border)] flex items-center justify-between gap-1 text-xs font-mono tabular-nums">
-                  <span id="nic-metric-label" class="text-[var(--muted-foreground)] truncate">Packets</span>
+                <div class="pt-1.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums">
+                  <span id="nic-metric-label" class="text-[var(--muted-foreground)]">Packets</span>
                   <span id="stat-nic" class="shrink-0">0 pkt</span>
                 </div>
               </div>
@@ -508,7 +511,7 @@
                 <line x1="234" y1="45" x2="394" y2="45" stroke="var(--border)" stroke-width="1" />
                 <line x1="234" y1="54" x2="394" y2="54" stroke="var(--border)" stroke-width="1" />
                 <line x1="234" y1="63" x2="394" y2="63" stroke="var(--border)" stroke-width="1" />
-                <text x="314" y="59" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">VRM</text>
+                <text id="mobo-vrm-label" x="314" y="59" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">VRM</text>
 
                 <rect class="mobo-outline" x="126" y="70" width="46" height="186" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
                 <text x="149" y="166" text-anchor="middle" transform="rotate(-90 149 166)" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">VRM HEATSINK</text>
@@ -986,6 +989,10 @@
     moboLaneReadout: $('mobo-lane-readout'),
     moboBoardLabel: $('mobo-board-label'),
     moboDdrLabel: $('mobo-ddr-label'),
+    moboVrmLabel: $('mobo-vrm-label'),
+    adminBadge: $('admin-badge'),
+    sensorBadge: $('sensor-badge'),
+    cpuSensorStrip: $('cpu-sensor-strip'),
     btnWalkthrough: $('btn-walkthrough'),
     walkthroughBar: $('walkthrough-bar'),
     wtPrev: $('wt-prev'),
@@ -1225,7 +1232,7 @@
   };
 
   // Dirty-check signatures (Phase 1: avoid 60fps innerHTML churn & tooltip resets)
-  const sig = { queue: '', active: '', gpuMeta: '', diskOpts: '', nicOpts: '' };
+  const sig = { queue: '', active: '', gpuMeta: '', cpuMeta: '', diskOpts: '', nicOpts: '' };
 
   // Build static RAM & Shader cell DOM once
   const coreEls = [];
@@ -1863,21 +1870,57 @@
       title = info.title; badge = info.badge; badgeClass = info.badgeClass;
       summary = info.summary; bullets = info.bullets; m1 = info.m1; m2 = info.m2;
 
-      if (state.liveMode && state.liveData && state.selectedNode === 'gpu' && state.liveData.gpu && state.liveData.gpu.available) {
-        const g = state.liveData.gpu;
-        title = g.name || title;
-        bullets = [];
-        if (g.mem_ctrl_pct != null) bullets.push(`VRAM Memory Controller: ${Math.round(g.mem_ctrl_pct)}% busy`);
-        if (g.clock_gpu_mhz != null) bullets.push(`Clocks: Core ${g.clock_gpu_mhz} MHz${g.clock_mem_mhz != null ? ` · Mem ${g.clock_mem_mhz} MHz` : ''}`);
-        if (g.power_w != null) bullets.push(`Power: ${g.power_w.toFixed(1)} W${g.power_limit_w != null ? ` / ${Math.round(g.power_limit_w)} W` : ''}${g.pstate ? ` (${g.pstate})` : ''}`);
-        if (g.fan_pct != null) bullets.push(`Fan: ${Math.round(g.fan_pct)}%${g.fan_pct === 0 ? ' (idle stop)' : ''}`);
-        if (g.video_encode_pct != null || g.video_decode_pct != null) bullets.push(`Media engines: Enc ${Math.round(g.video_encode_pct || 0)}% · Dec ${Math.round(g.video_decode_pct || 0)}%`);
-        if (g.clock_video_mhz != null) bullets.push(`Video clock: ${g.clock_video_mhz} MHz`);
-        if (g.throttles && g.throttles.length) bullets.push(`Active throttle: ${g.throttles.join(', ')}`);
-        if (g.gpus_count > 1) bullets.push(`Detected ${g.gpus_count} GPUs — showing primary active adapter`);
-        if (!bullets.length) bullets = info.bullets;
-        m1Label = 'Negotiated Link'; m1 = g.pcie_label || g.source;
-        m2Label = 'Thermal / Load'; m2 = g.temp_c != null ? `${Math.round(g.temp_c)}°C live` : `${Math.round(g.util_pct)}% load`;
+      if (state.liveMode && state.liveData) {
+        const ld = state.liveData;
+        const sn = ld.sensors && ld.sensors.available ? ld.sensors : null;
+        const etw = ld.etw || null;
+        const acc = ld.access || null;
+
+        if (state.selectedNode === 'gpu' && ld.gpu && ld.gpu.available) {
+          const g = ld.gpu;
+          title = g.name || title;
+          bullets = [];
+          if (etw && etw.fps != null) bullets.push(`PresentMon ETW: ${etw.fps.toFixed(1)} FPS (${etw.frame_time_ms.toFixed(2)} ms · 1% low ${etw.low_1pct_fps != null ? etw.low_1pct_fps.toFixed(1) : '—'})${etw.process ? ` — ${etw.process}` : ''}`);
+          else if (etw && etw.presentmon_status === 'requires_admin') bullets.push('PresentMon ETW requested — re-run collector as Administrator to capture FPS/frame times');
+          if (g.mem_ctrl_pct != null) bullets.push(`VRAM Memory Controller: ${Math.round(g.mem_ctrl_pct)}% busy`);
+          if (g.clock_gpu_mhz != null) bullets.push(`Clocks: Core ${g.clock_gpu_mhz} MHz${g.clock_mem_mhz != null ? ` · Mem ${g.clock_mem_mhz} MHz` : ''}`);
+          if (g.power_w != null) bullets.push(`Power: ${g.power_w.toFixed(1)} W${g.power_limit_w != null ? ` / ${Math.round(g.power_limit_w)} W` : ''}${g.pstate ? ` (${g.pstate})` : ''}`);
+          if (g.fan_pct != null) bullets.push(`Fan: ${Math.round(g.fan_pct)}%${g.fan_pct === 0 ? ' (idle stop)' : ''}`);
+          if (g.video_encode_pct != null || g.video_decode_pct != null) bullets.push(`Media engines: Enc ${Math.round(g.video_encode_pct || 0)}% · Dec ${Math.round(g.video_decode_pct || 0)}%`);
+          if (g.clock_video_mhz != null) bullets.push(`Video clock: ${g.clock_video_mhz} MHz`);
+          if (g.throttles && g.throttles.length) bullets.push(`Active throttle: ${g.throttles.join(', ')}`);
+          if (g.gpus_count > 1) bullets.push(`Detected ${g.gpus_count} GPUs — showing primary active adapter`);
+          if (!bullets.length) bullets = info.bullets;
+          m1Label = 'Negotiated Link'; m1 = g.pcie_label || g.source;
+          m2Label = etw && etw.fps != null ? 'Live FPS / Temp' : 'Thermal / Load';
+          m2 = etw && etw.fps != null
+            ? `${Math.round(etw.fps)} FPS${g.temp_c != null ? ` · ${Math.round(g.temp_c)}°C` : ''}`
+            : (g.temp_c != null ? `${Math.round(g.temp_c)}°C live` : `${Math.round(g.util_pct)}% load`);
+        } else if (state.selectedNode === 'scheduler') {
+          const extra = [];
+          if (acc) {
+            extra.push(`Privilege: ${acc.is_admin ? 'Administrator (elevated)' : 'Standard user'}`);
+            if (acc.proc_total) extra.push(`Visible processes: ${acc.proc_total} (${acc.io_access_denied || 0} I/O restricted${acc.proc_access_denied ? `, ${acc.proc_access_denied} skipped` : ''})`);
+          }
+          if (etw && (etw.dpc_pct != null || etw.isr_pct != null)) {
+            extra.push(`Kernel interrupt overhead: DPC ${etw.dpc_pct != null ? etw.dpc_pct.toFixed(2) : '—'}% · ISR ${etw.isr_pct != null ? etw.isr_pct.toFixed(2) : '—'}%`);
+          }
+          if (extra.length) bullets = extra.concat(bullets.slice(0, 2));
+        } else if (state.selectedNode === 'cpu' && (sn || (etw && (etw.dpc_pct != null || etw.isr_pct != null)))) {
+          const extra = [];
+          if (sn && sn.cpu_temp_c != null) extra.push(`CPU Package Temp (${sn.source}): ${sn.cpu_temp_c.toFixed(1)}°C`);
+          if (sn && sn.cpu_power_w != null) extra.push(`CPU Package Power (${sn.source}): ${sn.cpu_power_w.toFixed(1)} W`);
+          if (etw && (etw.dpc_pct != null || etw.isr_pct != null)) extra.push(`DPC ${etw.dpc_pct != null ? etw.dpc_pct.toFixed(2) : '—'}% · ISR ${etw.isr_pct != null ? etw.isr_pct.toFixed(2) : '—'}%`);
+          if (extra.length) bullets = extra.concat(bullets.slice(0, 2));
+        } else if (state.selectedNode === 'vrm' && sn) {
+          const extra = [];
+          if (sn.vrm_temp_c != null) extra.push(`VRM / MOS Temp: ${sn.vrm_temp_c.toFixed(1)}°C`);
+          if (sn.motherboard_temp_c != null) extra.push(`Motherboard Temp: ${sn.motherboard_temp_c.toFixed(1)}°C`);
+          if (sn.fan_rpms && sn.fan_rpms.length) extra.push(`Fans: ${sn.fan_rpms.map(f => `${f.name} ${f.rpm} RPM`).join(' · ')}`);
+          if (extra.length) { bullets = extra.concat(bullets.slice(0, 2)); badge = sn.source.toUpperCase(); }
+        } else if ((state.selectedNode === 'nvme1' || state.selectedNode === 'nvme') && sn && sn.ssd_temps && sn.ssd_temps.length) {
+          bullets = [`Drive temps (${sn.source}): ${sn.ssd_temps.map(d => `${d.name} ${d.temp_c}°C`).join(' · ')}`].concat(bullets.slice(0, 3));
+        }
       }
     }
 
@@ -1960,20 +2003,28 @@
     const activeLanes = (d && d.gpu && d.gpu.pcie_width) ? Math.min(16, Math.max(1, d.gpu.pcie_width)) : 16;
     const pcieText = (d && d.gpu && d.gpu.pcie_label) ? d.gpu.pcie_label : 'PCIe x16';
 
+    const sn = d && d.sensors && d.sensors.available ? d.sensors : null;
+    const etw = d && d.etw ? d.etw : null;
     const sp = d && d.specs && d.specs.available ? d.specs : null;
     dom.moboBoardLabel.textContent = sp && sp.board_name ? sp.board_name.slice(0, 34).toUpperCase() : 'ATX PCB · BUS-LEVEL SCHEMATIC';
+    dom.moboVrmLabel.textContent = sn && sn.vrm_temp_c != null ? `VRM ${Math.round(sn.vrm_temp_c)}°C` : 'VRM';
     const ddrModeTxt = sp && sp.ram_channel_mode ? sp.ram_channel_mode.toUpperCase() : 'DUAL-CHANNEL DDR5';
     const ddrSpdTxt = sp && sp.ram_speed_mts ? ` · ${sp.ram_speed_mts} MT/s` : ' (128-bit)';
     dom.moboDdrLabel.textContent = `${ddrModeTxt}${ddrSpdTxt}`;
 
-    dom.moboCpuPct.textContent = `${cpuPct}%`;
+    dom.moboCpuPct.textContent = sn && sn.cpu_temp_c != null ? `${cpuPct}% · ${Math.round(sn.cpu_temp_c)}°C` : `${cpuPct}%`;
     dom.moboRamPct.textContent = `${ramPct}%`;
     dom.moboGpuVal.textContent = d && d.gpu && !d.gpu.available ? 'N/A' : `${gpuPct}%`;
     dom.moboGpuName.textContent = (d && d.gpu && d.gpu.name ? d.gpu.name.slice(0, 28) : 'PCIe SLOT 1 · GRAPHICS CARD');
     dom.moboGpuSub.textContent = `${activeLanes}/16 lanes active`;
     const bwTxt = d && d.gpu && d.gpu.pcie_max_gb_s ? ` (${d.gpu.pcie_max_gb_s} GB/s)` : '';
-    dom.moboLaneReadout.textContent = `GPU: ${pcieText}${bwTxt} · ${sp && sp.ram_channel_mode ? sp.ram_channel_mode : 'Dual-Ch'} (${ramPct}%)`;
-    dom.moboNvme1Val.textContent = d ? `R ${d.disk.read_mb_s.toFixed(1)}M` : (state.deviceStates.nvme !== 'IDLE' ? state.deviceStates.nvme : (sp && sp.disks && sp.disks[0] ? sp.disks[0].name.slice(0, 14) : 'CPU PCIe x4'));
+    const extraRead = [];
+    if (sn && sn.cpu_power_w != null) extraRead.push(`${Math.round(sn.cpu_power_w)}W`);
+    if (etw && etw.dpc_pct != null) extraRead.push(`DPC ${etw.dpc_pct.toFixed(1)}%`);
+    if (etw && etw.fps != null) extraRead.push(`${Math.round(etw.fps)} FPS`);
+    dom.moboLaneReadout.textContent = `GPU: ${pcieText}${bwTxt} · ${sp && sp.ram_channel_mode ? sp.ram_channel_mode : 'Dual-Ch'} (${ramPct}%)${extraRead.length ? ` · ${extraRead.join(' · ')}` : ''}`;
+    const ssdTempTxt = sn && sn.ssd_temp_c != null ? ` · ${Math.round(sn.ssd_temp_c)}°C` : '';
+    dom.moboNvme1Val.textContent = d ? `R ${d.disk.read_mb_s.toFixed(1)}M${ssdTempTxt}` : (state.deviceStates.nvme !== 'IDLE' ? state.deviceStates.nvme : (sp && sp.disks && sp.disks[0] ? sp.disks[0].name.slice(0, 14) : 'CPU PCIe x4'));
     dom.moboNicVal.textContent = d ? fmtBytesRate(d.net.rx_kb_s + d.net.tx_kb_s) : (state.deviceStates.nic !== 'IDLE' ? state.deviceStates.nic : '2.5GbE');
 
     // Light up CPU die cores inside LGA socket
@@ -2599,10 +2650,14 @@
     const decCol = decPct > 0 ? theme.mem : theme.border;
     dBox(ctx, hits, 28,  444, 286, 66, `NVENC (${encPct}%)`, 'H.264 / HEVC / AV1 Encode', encCol, 'deep_gpu_media', encPct > 0 ? (theme.isLight ? '#fef3c7' : '#3d2a0d') : theme.card);
     dBox(ctx, hits, 336, 444, 286, 66, `NVDEC (${decPct}%)`, 'Hardware 4K/8K Video Decode', decCol, 'deep_gpu_media', decPct > 0 ? (theme.isLight ? '#e0f2fe' : '#0c233a') : theme.card);
-    dBox(ctx, hits, 644, 444, 288, 66, 'Display Engine', g && g.temp_c != null ? `${Math.round(g.temp_c)}°C · HDMI / DP Out` : 'Scanout → Monitor VSync', loadPct > 20 ? theme.draw : theme.border, 'deep_gpu_media');
+    const etwLive = (state.liveMode && state.liveData && state.liveData.etw) ? state.liveData.etw : null;
+    const dispSub = etwLive && etwLive.fps != null
+      ? `${Math.round(etwLive.fps)} FPS · ${etwLive.frame_time_ms.toFixed(1)}ms${g && g.temp_c != null ? ` · ${Math.round(g.temp_c)}°C` : ''}`
+      : (g && g.temp_c != null ? `${Math.round(g.temp_c)}°C · HDMI / DP Out` : 'Scanout → Monitor VSync');
+    dBox(ctx, hits, 644, 444, 288, 66, 'Display Engine', dispSub, loadPct > 20 ? theme.draw : theme.border, 'deep_gpu_media');
     dom.deepReadout.textContent = (g && g.throttles && g.throttles.length)
       ? `Throttle active: ${g.throttles.join(', ')}`
-      : `VRAM ${vramPct}% · ${pcieStr}`;
+      : (etwLive && etwLive.fps != null ? `${Math.round(etwLive.fps)} FPS (1% ${etwLive.low_1pct_fps != null ? Math.round(etwLive.low_1pct_fps) : '—'}) · ${pcieStr}` : `VRAM ${vramPct}% · ${pcieStr}`);
   }
 
   function drawDeepDive() {
@@ -2683,15 +2738,24 @@
   function makeRecordFrame() {
     if (state.liveMode && state.liveData) {
       const d = state.liveData;
+      const sn = d.sensors && d.sensors.available ? d.sensors : null;
+      const etw = d.etw || null;
       return {
         ts: new Date().toISOString(),
         cpu_pct: d.cpu.overall_pct,
+        cpu_temp_c: sn && sn.cpu_temp_c != null ? sn.cpu_temp_c : '',
+        cpu_power_w: sn && sn.cpu_power_w != null ? sn.cpu_power_w : '',
+        vrm_temp_c: sn && sn.vrm_temp_c != null ? sn.vrm_temp_c : '',
         ram_pct: d.ram.used_pct,
         gpu_pct: d.gpu && d.gpu.available ? d.gpu.util_pct : 0,
         gpu_pcie: d.gpu ? (d.gpu.pcie_label || '') : '',
         gpu_w: d.gpu && d.gpu.power_w != null ? d.gpu.power_w : '',
+        fps: etw && etw.fps != null ? etw.fps : '',
+        dpc_pct: etw && etw.dpc_pct != null ? etw.dpc_pct : '',
+        isr_pct: etw && etw.isr_pct != null ? etw.isr_pct : '',
         disk_r_mb_s: d.disk.read_mb_s,
         disk_w_mb_s: d.disk.write_mb_s,
+        ssd_temp_c: sn && sn.ssd_temp_c != null ? sn.ssd_temp_c : '',
         net_rx_kb_s: d.net.rx_kb_s,
         net_tx_kb_s: d.net.tx_kb_s,
         irq_per_s: d.cpu.irq_per_s,
@@ -2702,12 +2766,19 @@
     return {
       ts: new Date().toISOString(),
       cpu_pct: cpuPct,
+      cpu_temp_c: '',
+      cpu_power_w: '',
+      vrm_temp_c: '',
       ram_pct: state.ramUsedPct,
       gpu_pct: Math.round(state.gpuLoad),
       gpu_pcie: 'PCIe x16 (Sim)',
       gpu_w: '',
+      fps: '',
+      dpc_pct: '',
+      isr_pct: '',
       disk_r_mb_s: state.deviceStates.nvme === 'DMA RD' ? 64 : 0,
       disk_w_mb_s: state.deviceStates.nvme === 'DMA WR' ? 32 : 0,
+      ssd_temp_c: '',
       net_rx_kb_s: state.deviceStates.nic !== 'IDLE' ? 120 : 0,
       net_tx_kb_s: 0,
       irq_per_s: state.irqCount,
@@ -2743,7 +2814,7 @@
       const clean = state.rec.frames.map(({ raw, ...rest }) => rest);
       downloadFile('pc-architecture-capture.json', JSON.stringify(clean, null, 2), 'application/json');
     } else {
-      const cols = ['ts','cpu_pct','ram_pct','gpu_pct','gpu_pcie','gpu_w','disk_r_mb_s','disk_w_mb_s','net_rx_kb_s','net_tx_kb_s','irq_per_s'];
+      const cols = ['ts','cpu_pct','cpu_temp_c','cpu_power_w','vrm_temp_c','ram_pct','gpu_pct','gpu_pcie','gpu_w','fps','dpc_pct','isr_pct','disk_r_mb_s','disk_w_mb_s','ssd_temp_c','net_rx_kb_s','net_tx_kb_s','irq_per_s'];
       const lines = [cols.join(',')].concat(state.rec.frames.map(f => cols.map(k => JSON.stringify(f[k] ?? '')).join(',')));
       downloadFile('pc-architecture-capture.csv', lines.join('\n'), 'text/csv');
     }
@@ -2896,6 +2967,48 @@
       dom.cacheMiss.textContent = 'private';
       dom.cacheRate.textContent = 'OS N/A';
 
+      // Elevation & hardware sensor badges + CPU sensor/DPC strip
+      const acc = d.access || null;
+      if (acc) {
+        dom.adminBadge.classList.remove('hidden');
+        dom.adminBadge.textContent = acc.is_admin ? 'Admin' : 'Standard';
+        dom.adminBadge.style.borderColor = acc.is_admin ? theme.dma : theme.border;
+        dom.adminBadge.style.color = acc.is_admin ? theme.dma : theme.muted;
+        dom.adminBadge.title = acc.is_admin
+          ? 'Elevated Administrator session (full process Disk I/O & PresentMon ETW enabled)'
+          : `Standard user${acc.io_access_denied ? ` — ${acc.io_access_denied} processes restrict Disk I/O counters` : ''}`;
+      } else {
+        dom.adminBadge.classList.add('hidden');
+      }
+
+      const sn = d.sensors && d.sensors.available ? d.sensors : null;
+      const etw = d.etw || null;
+      if (sn) {
+        const sBits = [sn.source === 'hwinfo-csv' ? 'HWiNFO' : 'LHM'];
+        if (sn.cpu_temp_c != null) sBits.push(`${Math.round(sn.cpu_temp_c)}°C`);
+        if (sn.cpu_power_w != null) sBits.push(`${Math.round(sn.cpu_power_w)}W`);
+        dom.sensorBadge.classList.remove('hidden');
+        dom.sensorBadge.textContent = sBits.join(' · ');
+        dom.sensorBadge.title = 'Live hardware sensors from LibreHardwareMonitor / HWiNFO64';
+      } else {
+        dom.sensorBadge.classList.add('hidden');
+      }
+
+      const cpuBits = [];
+      if (sn && sn.cpu_temp_c != null) cpuBits.push(`<span>CPU ${sn.cpu_temp_c.toFixed(1)}°C</span>`);
+      if (sn && sn.cpu_power_w != null) cpuBits.push(`<span>${sn.cpu_power_w.toFixed(1)}W</span>`);
+      if (sn && sn.vrm_temp_c != null) cpuBits.push(`<span>VRM ${Math.round(sn.vrm_temp_c)}°C</span>`);
+      if (sn && sn.fan_rpms && sn.fan_rpms.length) cpuBits.push(`<span>Fan ${sn.fan_rpms[0].rpm} RPM</span>`);
+      if (etw && etw.dpc_pct != null) cpuBits.push(`<span>DPC ${etw.dpc_pct.toFixed(2)}%</span>`);
+      if (etw && etw.isr_pct != null) cpuBits.push(`<span>ISR ${etw.isr_pct.toFixed(2)}%</span>`);
+      if (cpuBits.length) {
+        dom.cpuSensorStrip.classList.remove('hidden');
+        const cSig = cpuBits.join('');
+        if (sig.cpuMeta !== cSig) { sig.cpuMeta = cSig; dom.cpuSensorStrip.innerHTML = cSig; }
+      } else {
+        dom.cpuSensorStrip.classList.add('hidden');
+      }
+
       dom.statRamGb.textContent = `${d.ram.used_gb.toFixed(1)} / ${d.ram.total_gb.toFixed(0)} GB`;
       dom.ramBar.style.width = `${Math.round(d.ram.used_pct)}%`;
       dom.statRamOps.textContent = `${Math.round(d.ram.used_pct)}% used`;
@@ -2920,6 +3033,7 @@
       dom.gpuTitle.textContent = g.name || 'Graphics Card (PCIe)';
       dom.statGpuLoad.textContent = g.available ? `${gLoad}%` : 'N/A';
       const pill = [];
+      if (etw && etw.fps != null) pill.push(`${Math.round(etw.fps)} FPS`);
       if (g.temp_c != null) pill.push(`${Math.round(g.temp_c)}°C`);
       if (g.power_w != null) pill.push(`${Math.round(g.power_w)}W`);
       dom.statFps.textContent = pill.length ? pill.join(' · ') : (g.available ? g.source : 'No sensor');
@@ -2934,6 +3048,8 @@
 
       const bits = [];
       if (g.pcie_label) bits.push(`<span>${esc(g.pcie_label)}</span>`);
+      if (etw && etw.fps != null) bits.push(`<span>${etw.frame_time_ms.toFixed(1)}ms${etw.low_1pct_fps != null ? ` · 1% ${Math.round(etw.low_1pct_fps)}` : ''}</span>`);
+      else if (etw && etw.presentmon_status === 'requires_admin') bits.push(`<span class="px-1 rounded bus-badge-irq">PM: Admin</span>`);
       if (g.mem_ctrl_pct != null) bits.push(`<span>MC ${Math.round(g.mem_ctrl_pct)}%</span>`);
       if (g.clock_gpu_mhz != null) bits.push(`<span>${g.clock_gpu_mhz}MHz${g.pstate ? `·${esc(g.pstate)}` : ''}</span>`);
       if (g.fan_pct != null) bits.push(`<span>Fan ${Math.round(g.fan_pct)}%</span>`);
@@ -2976,7 +3092,8 @@
       syncSelectOptions(dom.nicSelect, d.net.interfaces || [], 'nicOpts', 'All Interfaces', state.selectedNic);
       const dk = getSelectedDisk(d);
       const nt = getSelectedNic(d);
-      dom.nvmeMetricLabel.textContent = `R ${dk.read_mb_s.toFixed(1)} / W ${dk.write_mb_s.toFixed(1)}`;
+      const ssdT = sn && sn.ssd_temp_c != null ? ` · ${Math.round(sn.ssd_temp_c)}°C` : '';
+      dom.nvmeMetricLabel.textContent = `R ${dk.read_mb_s.toFixed(1)} / W ${dk.write_mb_s.toFixed(1)}${ssdT}`;
       dom.statNvme.textContent = `${Math.round(dk.iops)} IOPS`;
       dom.stateNvme.textContent = (dk.read_mb_s + dk.write_mb_s) > 0.5 ? 'DMA' : 'IDLE';
       dom.nicMetricLabel.textContent = `↓ ${fmtBytesRate(nt.rx_kb_s)} ↑ ${fmtBytesRate(nt.tx_kb_s)}`;
@@ -2989,6 +3106,10 @@
     }
 
     // ===== Simulation Mode UI =====
+    dom.adminBadge.classList.add('hidden');
+    dom.sensorBadge.classList.add('hidden');
+    dom.cpuSensorStrip.classList.add('hidden');
+    sig.cpuMeta = '';
     dom.diskSelect.classList.add('hidden');
     dom.nicSelect.classList.add('hidden');
     sig.diskOpts = ''; sig.nicOpts = '';
@@ -3189,7 +3310,7 @@
     if (d.gpu && d.gpu.mem_ctrl_pct != null && d.gpu.mem_ctrl_pct > 8) {
       sendChain([{ edgeId: 'ram_bridge', dir: 1 }, { edgeId: 'bridge_gpu', dir: 1 }], { kind: 'dma', label: `MC ${Math.round(d.gpu.mem_ctrl_pct)}%`, speed: 1.55 });
     }
-    if (state.selectedNode === 'gpu' || state.selectedNode === 'process') renderInspector();
+    if (['gpu', 'process', 'scheduler', 'cpu', 'vrm', 'nvme1', 'nvme'].includes(state.selectedNode)) renderInspector();
 
     const now = performance.now();
     if (now - lastLiveCpuLogTs > 5000 && d.processes && d.processes.length) {

@@ -21,6 +21,14 @@ Includes a lightweight **Windows 11 localhost collector** (`win11_collector.py`)
 **CLI options:**
 ```powershell
 python win11_collector.py --port 8765 --no-browser
+# Optional: custom LibreHardwareMonitor localhost URL (auto-probed by default)
+python win11_collector.py --lhm-url http://127.0.0.1:8085/data.json
+# Optional: tail an active HWiNFO64 CSV sensor log (no Python Admin required)
+python win11_collector.py --hwinfo-csv "C:\Logs\hwinfo.csv"
+# Optional: opt-in PresentMon ETW FPS/frame-time capture (requires Administrator)
+python win11_collector.py --presentmon
+# Disable external sensor polling entirely
+python win11_collector.py --no-sensors
 ```
 
 **Standalone Simulation Mode (no Python required):**
@@ -213,6 +221,21 @@ In **`Layout: Motherboard`**, you can see **why** slot choice matters on a real 
 
 ---
 
+### Optional Sensors, PresentMon ETW & Admin Access
+
+You do **not** need Administrator privileges for normal live telemetry (including all RTX 4060 Ti `pynvml` / `nvidia-smi` sensors). Three optional extras are supported:
+
+1. **LibreHardwareMonitor / HWiNFO64 Sensor Bridge (no Python elevation):**
+   - **LibreHardwareMonitor:** Run LHM with *Options → Remote Web Server* enabled (default `http://127.0.0.1:8085/data.json`). `win11_collector.py` auto-probes it every 15 s when idle and switches to 2 s live polling as soon as it responds, exposing real **CPU Package °C & W**, **VRM/MOS °C**, **Motherboard °C**, **Fan RPMs**, **NVMe/SSD °C**, and **RAM DIMM °C**. Polling is strictly restricted to loopback addresses (`127.0.0.1`, `localhost`, `::1`).
+   - **HWiNFO64 CSV Log:** Start logging in HWiNFO64 Sensors and launch with `--hwinfo-csv "C:\Logs\hwinfo.csv"`. Only the header and latest row are read (zero extra dependencies).
+2. **PresentMon ETW & Kernel DPC/ISR Overhead:**
+   - **Windows DPC/ISR % (`typeperf`):** Automatically streamed in the background on Windows 11 (`\Processor(_Total)\% DPC Time` and `% Interrupt Time`) and shown on the CPU card, Motherboard readout, and Inspector.
+   - **PresentMon FPS & Frame Times (`--presentmon`):** Opt-in only (run collector as **Administrator** when enabled). Auto-detects `PresentMon.exe` on `PATH` or next to `win11_collector.py` (or pass `--presentmon-path`). Streams real **FPS**, **frame time (ms)**, and **1% low FPS** into the GPU card, Inspector, and GPU Internals lab.
+3. **Privilege & `AccessDenied` Indicator:**
+   - Header displays a **`Standard`** or **`Admin`** badge in Live mode. Hover it (or click the **OS Scheduler** block) to see how many Windows processes restricted Disk I/O counters or were skipped due to `AccessDenied`.
+
+---
+
 ## Privacy, Security & API
 
 The collector binds strictly to **`127.0.0.1`** (localhost only) so nothing on your LAN/Wi-Fi can read your running processes or hardware stats. All endpoints are read-only with a strict basename allowlist:
@@ -222,8 +245,8 @@ The collector binds strictly to **`127.0.0.1`** (localhost only) so nothing on y
 | `/` or `/pc_architecture_live.html` | Serves the visualizer UI |
 | `/offline.css` | Offline fallback stylesheet (allowlisted) |
 | `/api/stream` | Server-Sent Events live telemetry push (`Connection: close`) |
-| `/api/metrics` | Latest telemetry snapshot JSON (includes `specs`, cached 0.35 s) |
-| `/api/health` | Simple `{"ok": true}` health check |
+| `/api/metrics` | Latest telemetry snapshot JSON (includes `specs`, `access`, `sensors`, `etw`; cached 0.35 s) |
+| `/api/health` | Health check (`ok`, `is_admin`, `sensors_available`, `sensors_source`, `presentmon_status`) |
 
 ---
 

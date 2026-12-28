@@ -28,16 +28,21 @@ Features:
 from __future__ import annotations
 
 import argparse
+import collections
 import csv
+import ctypes
 import io
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -686,12 +691,556 @@ def _detect_windows_specs() -> dict:
         return _parse_windows_specs_json("")
 
 
-class TelemetryCollector:
+DEFAULT_LHM_URL = "http://127.0.0.1:8085/data.json"
+_NUM_RE = re.compile(r"-?\d+(?:[.,]\d+)?")
+
+
+def _is_admin() -> bool:
+    """Return True when running with administrator/root privileges."""
+    try:
+        if sys.platform == "win32":
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        if hasattr(os, "geteuid"):
+            return os.geteuid() == 0
+    except Exception:
+        return False
+    return False
+
+
+def _is_loopback_url(url: str) -> bool:
+    """Restrict HTTP sensor polling strictly to localhost/loopback addresses."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+    except Exception:
+        return False
+
+
+def _empty_sensors_dict(source: str | None = None) -> dict:
+    return {
+        "available": False,
+        "source": source,
+        "cpu_temp_c": None,
+        "cpu_power_w": None,
+        "vrm_temp_c": None,
+        "motherboard_temp_c": None,
+        "fan_rpms": [],
+        "ssd_temp_c": None,
+        "ssd_temps": [],
+        "ram_temp_c": None,
+    }
+
+
+def _parse_sensor_value(raw: str | None) -> float | None:
+    """Parse formatted sensor strings like '62.5 °C', '95.2 W', or '1,240 RPM'."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s or s.upper() in ("N/A", "-", "VALUE"):
+        return None
+    # Handle comma thousands separator (e.g. '1,240 RPM') and European decimal comma ('42,5')
+    if "," in s and "." in s:
+        s = s.replace(",", "")
+    elif re.match(r"^-?\d{1,3}(,\d{3})+(\s|$|[A-Za-z%°])", s):
+        s = s.replace(",", "")
+    else:
+        s = s.replace(",", ".")
+    m = _NUM_RE.search(s)
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return None
+
+
+def _parse_lhm_json(raw_json: str) -> dict:
+    """Recursively parse LibreHardwareMonitor Remote Web Server data.json."""
+    out = _empty_sensors_dict(source=None)
+    if not raw_json or not raw_json.strip():
+        return out
+    try:
+        root = json.loads(raw_json)
+    except Exception:
+        return out
+
+    cpu_pkg_temp = None
+    cpu_any_temp = None
+    cpu_pkg_pwr = None
+    cpu_any_pwr = None
+    vrm_temp = None
+    mobo_temp = None
+    ram_temp = None
+    fans: list[dict] = []
+    ssds: list[dict] = []
+
+    def walk(node: dict, hw_ctx: str = "", hw_name: str = "", group: str = "") -> None:
+        nonlocal cpu_pkg_temp, cpu_any_temp, cpu_pkg_pwr, cpu_any_pwr
+        nonlocal vrm_temp, mobo_temp, ram_temp
+        if not isinstance(node, dict):
+            return
+        text = str(node.get("Text") or "").strip()
+        tl = text.lower()
+        img = str(node.get("ImageURL") or "").lower()
+        sid = str(node.get("SensorId") or "").lower()
+        stype = str(node.get("Type") or "").lower()
+        val_raw = node.get("Value")
+
+        # Update hardware / section context while descending
+        next_hw = hw_ctx
+        next_hw_name = hw_name
+        next_group = group
+        if "cpu" in img or sid.startswith("/amdcpu") or sid.startswith("/intelcpu") or (
+            any(k in tl for k in ("amd ryzen", "intel core", "xeon", "threadripper")) and not node.get("SensorId")
+        ):
+            next_hw = "cpu"
+            next_hw_name = text or hw_name
+        elif "mainboard" in img or "chip" in img or any(sid.startswith(p) for p in ("/lpc/", "/motherboard")):
+            next_hw = "mobo"
+            next_hw_name = text or hw_name
+        elif "hdd" in img or "ssd" in img or sid.startswith("/nvme") or sid.startswith("/hdd"):
+            next_hw = "storage"
+            next_hw_name = text or hw_name
+        elif "ram" in img or sid.startswith("/ram"):
+            next_hw = "ram"
+            next_hw_name = text or hw_name
+        elif "nvidia" in img or "ati" in img or "amd" in img and "gpu" in tl or sid.startswith("/gpu"):
+            next_hw = "gpu"
+            next_hw_name = text or hw_name
+
+        if tl in ("temperatures", "powers", "fans", "loads", "clocks", "voltages"):
+            next_group = tl
+
+        val_str = str(val_raw or "").strip()
+        num = _parse_sensor_value(val_str) if val_str and not node.get("Children") else None
+        if num is not None:
+            is_temp = stype == "temperature" or "°c" in val_str.lower() or next_group == "temperatures"
+            is_pwr = stype == "power" or (val_str.lower().endswith("w") and "mw" not in val_str.lower()) or next_group == "powers"
+            is_fan = stype == "fan" or "rpm" in val_str.lower() or next_group == "fans"
+
+            if next_hw == "cpu":
+                if is_temp and 0 < num < 130:
+                    if any(k in tl for k in ("package", "tctl", "tdie", "cpu die")):
+                        if cpu_pkg_temp is None or num > cpu_pkg_temp:
+                            cpu_pkg_temp = round(num, 1)
+                    elif cpu_any_temp is None or ("core average" in tl):
+                        cpu_any_temp = round(num, 1)
+                elif is_pwr and 0 <= num < 600:
+                    if "package" in tl or "ppt" in tl:
+                        if cpu_pkg_pwr is None or num > cpu_pkg_pwr:
+                            cpu_pkg_pwr = round(num, 1)
+                    elif cpu_any_pwr is None:
+                        cpu_any_pwr = round(num, 1)
+            elif next_hw == "mobo":
+                if is_temp and 0 < num < 130:
+                    if any(k in tl for k in ("vrm", "mos", "vr loop", "vr vcc")):
+                        vrm_temp = round(num, 1) if vrm_temp is None or num > vrm_temp else vrm_temp
+                    elif any(k in tl for k in ("system", "motherboard", "mainboard", "pch", "chipset", "temperature #1")):
+                        mobo_temp = round(num, 1) if mobo_temp is None else mobo_temp
+                elif is_fan and num > 0:
+                    fans.append({"name": text or "Fan", "rpm": int(round(num))})
+            elif next_hw == "storage" and is_temp and 0 < num < 110:
+                if any(k in tl for k in ("temperature", "composite", "drive")) and "warning" not in tl and "critical" not in tl:
+                    label = next_hw_name or text or "SSD"
+                    if not any(d["name"] == label for d in ssds):
+                        ssds.append({"name": label[:32], "temp_c": round(num, 1)})
+            elif next_hw == "ram" and is_temp and 0 < num < 110:
+                ram_temp = round(num, 1) if ram_temp is None or num > ram_temp else ram_temp
+
+        children = node.get("Children") or []
+        if isinstance(children, list):
+            for ch in children:
+                walk(ch, next_hw, next_hw_name, next_group)
+
+    walk(root)
+
+    cpu_temp = cpu_pkg_temp if cpu_pkg_temp is not None else cpu_any_temp
+    cpu_pwr = cpu_pkg_pwr if cpu_pkg_pwr is not None else cpu_any_pwr
+    ssd_temps = ssds[:4]
+    has_any = any(x is not None for x in (cpu_temp, cpu_pwr, vrm_temp, mobo_temp, ram_temp)) or bool(fans) or bool(ssd_temps)
+    if not has_any:
+        return out
+    return {
+        "available": True,
+        "source": "lhm",
+        "cpu_temp_c": cpu_temp,
+        "cpu_power_w": cpu_pwr,
+        "vrm_temp_c": vrm_temp,
+        "motherboard_temp_c": mobo_temp,
+        "fan_rpms": fans[:4],
+        "ssd_temp_c": ssd_temps[0]["temp_c"] if ssd_temps else None,
+        "ssd_temps": ssd_temps,
+        "ram_temp_c": ram_temp,
+    }
+
+
+def _read_lhm_url(url: str, timeout: float = 1.2) -> dict | None:
+    if not url or not _is_loopback_url(url):
+        return None
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
+        parsed = _parse_lhm_json(raw)
+        return parsed if parsed["available"] else None
+    except Exception:
+        return None
+
+
+def _parse_hwinfo_csv_tail(header_line: str, data_line: str) -> dict:
+    """Parse latest row from an HWiNFO64 CSV sensor log."""
+    out = _empty_sensors_dict(source=None)
+    if not header_line or not data_line:
+        return out
+    headers = next(csv.reader(io.StringIO(header_line)), [])
+    values = next(csv.reader(io.StringIO(data_line)), [])
+    if len(headers) < 3 or len(values) < 3:
+        return out
+
+    cpu_temp = cpu_pwr = vrm_temp = mobo_temp = ram_temp = None
+    fans: list[dict] = []
+    ssds: list[dict] = []
+
+    for h, v in zip(headers, values):
+        hl = h.strip().lower()
+        num = _parse_sensor_value(v)
+        if num is None:
+            continue
+        is_c = "[°c]" in hl or "[c]" in hl
+        is_w = "[w]" in hl
+        is_rpm = "[rpm]" in hl
+
+        if is_c and 0 < num < 130:
+            if cpu_temp is None and any(k in hl for k in ("cpu package", "cpu (tctl/tdie)", "core temperatures", "cpu die")):
+                cpu_temp = round(num, 1)
+            elif vrm_temp is None and any(k in hl for k in ("vr mos", "vrm", "mosfet")):
+                vrm_temp = round(num, 1)
+            elif mobo_temp is None and any(k in hl for k in ("motherboard", "system", "pch")):
+                mobo_temp = round(num, 1)
+            elif ram_temp is None and any(k in hl for k in ("dimm", "spd hub", "memory")):
+                ram_temp = round(num, 1)
+            elif "drive temperature" in hl or ("nvme" in hl and "temp" in hl):
+                name = re.sub(r"\s*\[.*?\]\s*", "", h).strip() or "Drive"
+                ssds.append({"name": name[:32], "temp_c": round(num, 1)})
+        elif is_w and 0 <= num < 600:
+            if cpu_pwr is None and any(k in hl for k in ("cpu package power", "cpu ppt", "cpu power")):
+                cpu_pwr = round(num, 1)
+        elif is_rpm and num > 0:
+            if any(k in hl for k in ("cpu", "sys", "cha", "pump", "fan")):
+                name = re.sub(r"\s*\[.*?\]\s*", "", h).strip() or "Fan"
+                fans.append({"name": name[:24], "rpm": int(round(num))})
+
+    ssd_temps = ssds[:4]
+    has_any = any(x is not None for x in (cpu_temp, cpu_pwr, vrm_temp, mobo_temp, ram_temp)) or bool(fans) or bool(ssd_temps)
+    if not has_any:
+        return out
+    return {
+        "available": True,
+        "source": "hwinfo-csv",
+        "cpu_temp_c": cpu_temp,
+        "cpu_power_w": cpu_pwr,
+        "vrm_temp_c": vrm_temp,
+        "motherboard_temp_c": mobo_temp,
+        "fan_rpms": fans[:4],
+        "ssd_temp_c": ssd_temps[0]["temp_c"] if ssd_temps else None,
+        "ssd_temps": ssd_temps,
+        "ram_temp_c": ram_temp,
+    }
+
+
+def _read_hwinfo_csv(path: Path) -> dict | None:
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as f:
+            header = f.readline().decode("utf-8", errors="replace").strip()
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            read_len = min(size, 65536)
+            f.seek(max(0, size - read_len))
+            tail = f.read().decode("utf-8", errors="replace").splitlines()
+        lines = [ln.strip() for ln in tail if ln.strip()]
+        if len(lines) < 2 or lines[-1] == header:
+            return None
+        parsed = _parse_hwinfo_csv_tail(header, lines[-1])
+        return parsed if parsed["available"] else None
+    except Exception:
+        return None
+
+
+def _empty_etw_dict(pm_enabled: bool = False, pm_status: str = "disabled") -> dict:
+    return {
+        "presentmon_enabled": pm_enabled,
+        "presentmon_status": pm_status,
+        "fps": None,
+        "frame_time_ms": None,
+        "low_1pct_fps": None,
+        "process": None,
+        "dpc_pct": None,
+        "isr_pct": None,
+    }
+
+
+def _parse_dpc_isr_row(headers: list[str], values: list[str]) -> tuple[float | None, float | None]:
+    dpc = None
+    isr = None
+    for h, v in zip(headers[1:], values[1:]):
+        num = _parse_num(v)
+        if num is None:
+            continue
+        hl = h.lower()
+        if "dpc time" in hl:
+            dpc = round(max(0.0, min(100.0, num)), 2)
+        elif "interrupt time" in hl:
+            isr = round(max(0.0, min(100.0, num)), 2)
+    return dpc, isr
+
+
+class DpcIsrStream:
+    """Lightweight persistent typeperf.exe stream for Windows DPC/ISR % time."""
+
     def __init__(self) -> None:
+        self._proc: subprocess.Popen | None = None
+        self._headers: list[str] = []
+        self._latest: tuple[float | None, float | None] = (None, None)
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> bool:
+        if sys.platform != "win32" or not shutil.which("typeperf"):
+            return False
+        cmd = [
+            "typeperf",
+            r"\Processor(_Total)\% DPC Time",
+            r"\Processor(_Total)\% Interrupt Time",
+            "-si",
+            "2",
+        ]
+        try:
+            kwargs: dict = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.DEVNULL,
+                "text": True,
+                "errors": "replace",
+                "bufsize": 1,
+            }
+            if sys.platform == "win32":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            self._proc = subprocess.Popen(cmd, **kwargs)
+            self._thread = threading.Thread(target=self._reader_loop, daemon=True)
+            self._thread.start()
+            return True
+        except Exception:
+            return False
+
+    def _reader_loop(self) -> None:
+        assert self._proc is not None and self._proc.stdout is not None
+        try:
+            for line in self._proc.stdout:
+                if self._stop.is_set():
+                    break
+                line = line.strip()
+                if not line or not line.startswith('"'):
+                    continue
+                row = next(csv.reader(io.StringIO(line)), [])
+                if not self._headers:
+                    self._headers = row
+                    continue
+                dpc, isr = _parse_dpc_isr_row(self._headers, row)
+                if dpc is not None or isr is not None:
+                    with self._lock:
+                        self._latest = (dpc, isr)
+        except Exception:
+            pass
+
+    def latest(self) -> tuple[float | None, float | None]:
+        with self._lock:
+            return self._latest
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+
+
+def _find_presentmon(custom_path: str | None = None) -> str | None:
+    if custom_path:
+        p = Path(custom_path)
+        return str(p) if p.is_file() else None
+    for name in ("PresentMon", "PresentMon64", "PresentMon-2.0.0-x64", "PresentMonConsoleApplication"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for local_name in ("PresentMon.exe", "PresentMon64.exe"):
+        candidate = BASE_DIR / local_name
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _parse_presentmon_row(headers: list[str], values: list[str]) -> tuple[str | None, float | None]:
+    """Parse one PresentMon v1/v2 CSV row into (process_name, frame_time_ms)."""
+    if len(headers) < 2 or len(values) < 2:
+        return None, None
+    hl = [h.strip().lower() for h in headers]
+    proc_name = None
+    ft_ms = None
+    for k in ("application", "processname"):
+        if k in hl:
+            idx = hl.index(k)
+            if idx < len(values):
+                proc_name = values[idx].strip() or None
+                break
+    for k in ("msbetweenpresents", "frametime"):
+        if k in hl:
+            idx = hl.index(k)
+            if idx < len(values):
+                num = _parse_num(values[idx])
+                if num is not None and 0.1 < num < 2000.0:
+                    ft_ms = num
+                break
+    return proc_name, ft_ms
+
+
+def _summarize_frame_times(samples: list[float]) -> tuple[float | None, float | None, float | None]:
+    """Return (avg_fps, avg_frame_time_ms, low_1pct_fps) from frame time ms list."""
+    if not samples:
+        return None, None, None
+    avg_ms = sum(samples) / len(samples)
+    avg_fps = round(1000.0 / avg_ms, 1) if avg_ms > 0 else None
+    s = sorted(samples)
+    p99_idx = max(0, min(len(s) - 1, int(len(s) * 0.99)))
+    p99_ms = s[p99_idx]
+    low_1pct = round(1000.0 / p99_ms, 1) if p99_ms > 0 else None
+    return avg_fps, round(avg_ms, 2), low_1pct
+
+
+class PresentMonReader:
+    """Opt-in PresentMon ETW reader for real FPS, frame times, and 1% lows."""
+
+    def __init__(self, enabled: bool = False, custom_path: str | None = None, is_admin: bool = False) -> None:
+        self.enabled = enabled or bool(custom_path)
+        self._exe = _find_presentmon(custom_path) if self.enabled else None
+        self._is_admin = is_admin
+        self._proc: subprocess.Popen | None = None
+        self._headers: list[str] = []
+        self._samples: collections.deque[float] = collections.deque(maxlen=120)
+        self._last_proc: str | None = None
+        self._last_ts = 0.0
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.status = "disabled"
+
+    def start(self) -> None:
+        if not self.enabled:
+            self.status = "disabled"
+            return
+        if not self._exe:
+            self.status = "not_found"
+            return
+        if sys.platform != "win32":
+            self.status = "unsupported"
+            return
+        if not self._is_admin:
+            self.status = "requires_admin"
+            return
+        cmd = [self._exe, "--output_stdout", "--stop_existing_session", "--no_console_stats"]
+        try:
+            kwargs: dict = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.DEVNULL,
+                "text": True,
+                "errors": "replace",
+                "bufsize": 1,
+                "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            }
+            self._proc = subprocess.Popen(cmd, **kwargs)
+            self.status = "active"
+            self._thread = threading.Thread(target=self._reader_loop, daemon=True)
+            self._thread.start()
+        except Exception:
+            self.status = "error"
+
+    def _reader_loop(self) -> None:
+        assert self._proc is not None and self._proc.stdout is not None
+        try:
+            for line in self._proc.stdout:
+                if self._stop.is_set():
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                row = next(csv.reader(io.StringIO(line)), [])
+                if not self._headers:
+                    if any("msbetweenpresents" in c.lower() or "frametime" in c.lower() for c in row):
+                        self._headers = row
+                    continue
+                proc_name, ft_ms = _parse_presentmon_row(self._headers, row)
+                if ft_ms is not None:
+                    with self._lock:
+                        self._samples.append(ft_ms)
+                        if proc_name:
+                            self._last_proc = proc_name
+                        self._last_ts = time.monotonic()
+        except Exception:
+            self.status = "error"
+
+    def latest(self) -> dict:
+        with self._lock:
+            stale = (time.monotonic() - self._last_ts) > 3.5 if self._last_ts else True
+            samples = list(self._samples) if not stale else []
+            proc = self._last_proc if not stale else None
+        fps, ft_ms, low_1 = _summarize_frame_times(samples)
+        return {
+            "presentmon_enabled": self.enabled,
+            "presentmon_status": self.status,
+            "fps": fps,
+            "frame_time_ms": ft_ms,
+            "low_1pct_fps": low_1,
+            "process": proc,
+        }
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+
+
+class TelemetryCollector:
+    def __init__(
+        self,
+        lhm_url: str | None = DEFAULT_LHM_URL,
+        hwinfo_csv: str | None = None,
+        enable_presentmon: bool = False,
+        presentmon_path: str | None = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._client_event = threading.Event()
         self._last_client_ts = time.monotonic()
+
+        self.is_admin = _is_admin()
+        self._lhm_url = (lhm_url or "").strip() or None
+        self._hwinfo_csv = Path(hwinfo_csv) if hwinfo_csv else None
 
         # Prime psutil counters
         psutil.cpu_percent(interval=None, percpu=True)
@@ -710,8 +1259,28 @@ class TelemetryCollector:
             if tp.start():
                 self._typeperf = tp
 
+        self._dpc_stream: DpcIsrStream | None = None
+        if sys.platform == "win32":
+            ds = DpcIsrStream()
+            if ds.start():
+                self._dpc_stream = ds
+
+        self._presentmon = PresentMonReader(
+            enabled=enable_presentmon,
+            custom_path=presentmon_path,
+            is_admin=self.is_admin,
+        )
+        self._presentmon.start()
+
         self._specs: dict = _parse_windows_specs_json("")
         self._gpu_data: dict = _empty_gpu_dict(name=self._cached_gpu_name or "GPU N/A")
+        self._sensors: dict = _empty_sensors_dict()
+        self._access: dict = {
+            "is_admin": self.is_admin,
+            "proc_total": 0,
+            "proc_access_denied": 0,
+            "io_access_denied": 0,
+        }
         self._top_procs: list[dict] = []
         self._proc_io_prev: dict[int, tuple[int, int, float]] = {}
         self._snapshot: dict = self._build_fast_snapshot()
@@ -720,6 +1289,7 @@ class TelemetryCollector:
             threading.Thread(target=self._specs_once, daemon=True),
             threading.Thread(target=self._gpu_loop, daemon=True),
             threading.Thread(target=self._proc_loop, daemon=True),
+            threading.Thread(target=self._sensors_loop, daemon=True),
         ]
         for t in self._threads:
             t.start()
@@ -730,6 +1300,33 @@ class TelemetryCollector:
         specs = _detect_windows_specs()
         with self._lock:
             self._specs = specs
+
+    def _sensors_loop(self) -> None:
+        # Poll LibreHardwareMonitor (localhost only) or HWiNFO64 CSV without elevation
+        if not self._lhm_url and not self._hwinfo_csv:
+            return
+        # Short initial delay so HTTP server comes up instantly
+        self._stop.wait(0.4)
+        lhm_backoff = 0.0
+        while not self._stop.is_set():
+            if self._is_idle():
+                self._wait_or_wake(4.0)
+                continue
+
+            data = None
+            interval = 2.0
+            if self._hwinfo_csv:
+                data = _read_hwinfo_csv(self._hwinfo_csv)
+            if data is None and self._lhm_url and time.monotonic() >= lhm_backoff:
+                data = _read_lhm_url(self._lhm_url)
+                if data is None:
+                    # Back off so absent LHM adds zero network churn
+                    lhm_backoff = time.monotonic() + 15.0
+                    interval = 4.0
+
+            with self._lock:
+                self._sensors = data if data is not None else _empty_sensors_dict()
+            self._stop.wait(interval)
 
     @staticmethod
     def _safe_disk_map() -> dict:
@@ -762,6 +1359,9 @@ class TelemetryCollector:
         self._nvml.close()
         if self._typeperf:
             self._typeperf.stop()
+        if self._dpc_stream:
+            self._dpc_stream.stop()
+        self._presentmon.stop()
 
     def _gpu_loop(self) -> None:
         while not self._stop.is_set():
@@ -811,6 +1411,9 @@ class TelemetryCollector:
             now = time.monotonic()
             seen_pids: set[int] = set()
             rows = []
+            proc_total = 0
+            proc_denied = 0
+            io_denied = 0
             for p in psutil.process_iter(["pid", "name", "memory_info", "num_threads"]):
                 try:
                     pid = p.info["pid"]
@@ -818,6 +1421,7 @@ class TelemetryCollector:
                     name = (p.info.get("name") or "").strip()
                     if not name or name.lower() in ("system idle process", "idle"):
                         continue
+                    proc_total += 1
                     cpu_norm = min(100.0, p.cpu_percent(None) / logical_cpus)
                     mem_info = p.info.get("memory_info")
                     mem_mb = int(round(mem_info.rss / (1024 * 1024))) if mem_info else 0
@@ -832,7 +1436,9 @@ class TelemetryCollector:
                             dt_p = now - prev[2]
                             io_r_kb = max(0.0, (ioc.read_bytes - prev[0]) / dt_p / 1024.0)
                             io_w_kb = max(0.0, (ioc.write_bytes - prev[1]) / dt_p / 1024.0)
-                    except (psutil.AccessDenied, psutil.NoSuchProcess, AttributeError, OSError):
+                    except psutil.AccessDenied:
+                        io_denied += 1
+                    except (psutil.NoSuchProcess, AttributeError, OSError):
                         pass
 
                     rows.append(
@@ -846,7 +1452,10 @@ class TelemetryCollector:
                             "io_write_kb_s": round(io_w_kb, 1),
                         }
                     )
-                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                except psutil.AccessDenied:
+                    proc_denied += 1
+                    continue
+                except (psutil.NoSuchProcess, psutil.ZombieProcess):
                     continue
 
             # Prune exited PIDs to keep memory flat
@@ -864,6 +1473,12 @@ class TelemetryCollector:
             )
             with self._lock:
                 self._top_procs = rows[:6]
+                self._access = {
+                    "is_admin": self.is_admin,
+                    "proc_total": proc_total,
+                    "proc_access_denied": proc_denied,
+                    "io_access_denied": io_denied,
+                }
             self._stop.wait(1.8)
 
     def _build_fast_snapshot(self) -> dict:
@@ -894,16 +1509,26 @@ class TelemetryCollector:
         net_items.sort(key=lambda x: x["rx_kb_s"] + x["tx_kb_s"], reverse=True)
         self._last_net_map = curr_nets
 
+        dpc_pct, isr_pct = self._dpc_stream.latest() if self._dpc_stream else (None, None)
+        etw = self._presentmon.latest()
+        etw["dpc_pct"] = dpc_pct
+        etw["isr_pct"] = isr_pct
+
         with self._lock:
             gpu = dict(self._gpu_data)
             procs = list(self._top_procs)
             specs = dict(self._specs)
+            sensors = dict(self._sensors)
+            access = dict(self._access)
 
         return {
             "ts": time.time(),
             "platform": sys.platform,
             "hostname": os.environ.get("COMPUTERNAME") or (os.uname().nodename if hasattr(os, "uname") else "Windows-PC"),
             "specs": specs,
+            "access": access,
+            "sensors": sensors,
+            "etw": etw,
             "cpu": {
                 "overall_pct": cpu_pct,
                 "per_core": per_core,
@@ -1003,7 +1628,17 @@ def make_handler(collector: TelemetryCollector):
 
             if path == "/api/health":
                 collector.touch_client()
-                self._send_bytes(200, b'{"ok":true}', "application/json; charset=utf-8")
+                with collector._lock:
+                    s_avail = bool(collector._sensors.get("available"))
+                    s_src = collector._sensors.get("source")
+                health = {
+                    "ok": True,
+                    "is_admin": collector.is_admin,
+                    "sensors_available": s_avail,
+                    "sensors_source": s_src,
+                    "presentmon_status": collector._presentmon.status,
+                }
+                self._send_bytes(200, json.dumps(health).encode("utf-8"), "application/json; charset=utf-8")
                 return
 
             self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
@@ -1015,15 +1650,34 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Live Windows 11 PC telemetry bridge for Live PC Architecture Flow.")
     parser.add_argument("--port", type=int, default=8765, help="Localhost port (default: 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the browser")
+    parser.add_argument("--lhm-url", default=DEFAULT_LHM_URL, help=f"LibreHardwareMonitor localhost JSON URL (default: {DEFAULT_LHM_URL})")
+    parser.add_argument("--no-sensors", action="store_true", help="Disable LibreHardwareMonitor / HWiNFO64 sensor polling")
+    parser.add_argument("--hwinfo-csv", default=None, help="Optional path to an active HWiNFO64 CSV sensor log file")
+    parser.add_argument("--presentmon", action="store_true", help="Enable opt-in PresentMon ETW FPS/frame-time capture (requires Admin)")
+    parser.add_argument("--presentmon-path", default=None, help="Optional explicit path to PresentMon.exe")
     args = parser.parse_args()
 
-    collector = TelemetryCollector()
+    lhm_url = None if args.no_sensors else args.lhm_url
+    hwinfo_csv = None if args.no_sensors else args.hwinfo_csv
+
+    collector = TelemetryCollector(
+        lhm_url=lhm_url,
+        hwinfo_csv=hwinfo_csv,
+        enable_presentmon=args.presentmon,
+        presentmon_path=args.presentmon_path,
+    )
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(collector))
     url = f"http://127.0.0.1:{args.port}/"
     gpu_backend = (
         "pynvml (direct C-API)"
         if collector._nvml.available
         else ("nvidia-smi" if collector._nvidia_exe else ("typeperf stream" if collector._typeperf else "win-counters / none"))
+    )
+    priv_label = "Administrator (elevated)" if collector.is_admin else "Standard user (no elevation needed)"
+    sensors_label = (
+        "disabled"
+        if args.no_sensors
+        else (f"HWiNFO CSV + LHM ({lhm_url})" if hwinfo_csv else f"auto-probe LHM ({lhm_url})")
     )
 
     print("=" * 64)
@@ -1033,6 +1687,9 @@ def main() -> None:
     print(f" Stream API (SSE):     {url}api/stream")
     print(f" JSON API:             {url}api/metrics")
     print(f" GPU backend:          {gpu_backend}")
+    print(f" Privilege:            {priv_label}")
+    print(f" Sensors bridge:       {sensors_label}")
+    print(f" PresentMon ETW:       {collector._presentmon.status}")
     print(" Press Ctrl+C to stop.")
     print("=" * 64)
 
