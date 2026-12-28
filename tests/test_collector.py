@@ -105,6 +105,16 @@ def test_parse_nvidia_rtx_4060_ti():
     assert g["clock_gpu_mhz"] == 2535
     assert g["clock_video_mhz"] == 1950
     assert g["pstate"] == "P0"
+    assert g["pcie_max_gb_s"] == 15.75
+
+
+def test_pcie_bandwidth_math():
+    assert wc._pcie_bandwidth_gb_s(1, 8) == 2.0
+    assert wc._pcie_bandwidth_gb_s(3, 16) == 15.75
+    assert wc._pcie_bandwidth_gb_s(4, 8) == 15.75
+    assert wc._pcie_bandwidth_gb_s(4, 16) == 31.51
+    assert wc._pcie_bandwidth_gb_s(5, 4) == 15.75
+    assert wc._pcie_bandwidth_gb_s(None, 8) is None
 
 
 def test_pick_primary_multi_gpu_prefers_discrete():

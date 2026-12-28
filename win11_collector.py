@@ -170,6 +170,18 @@ def _pick_primary_gpu(gpus: list[dict]) -> dict | None:
     return primary
 
 
+PCIE_GT_PER_S = {1: 2.5, 2: 5.0, 3: 8.0, 4: 16.0, 5: 32.0, 6: 64.0}
+
+
+def _pcie_bandwidth_gb_s(gen: int | None, width: int | None) -> float | None:
+    """Return theoretical unidirectional payload GB/s for a PCIe link."""
+    if not gen or not width or gen not in PCIE_GT_PER_S or width <= 0:
+        return None
+    gt = PCIE_GT_PER_S[gen]
+    eff = 0.8 if gen <= 2 else (128.0 / 130.0)
+    return round((gt * width * eff) / 8.0, 2)
+
+
 def _empty_gpu_dict(name: str = "GPU N/A", source: str = "none") -> dict:
     return {
         "available": False,
@@ -192,6 +204,7 @@ def _empty_gpu_dict(name: str = "GPU N/A", source: str = "none") -> dict:
         "pcie_gen": None,
         "pcie_width": None,
         "pcie_label": None,
+        "pcie_max_gb_s": None,
         "throttles": [],
         "gpus_count": 0,
     }
@@ -297,6 +310,7 @@ class NvmlReader:
                     "pcie_gen": int(pcie_gen) if pcie_gen is not None else None,
                     "pcie_width": int(pcie_width) if pcie_width is not None else None,
                     "pcie_label": pcie_label,
+                    "pcie_max_gb_s": _pcie_bandwidth_gb_s(int(pcie_gen) if pcie_gen is not None else None, int(pcie_width) if pcie_width is not None else None),
                     "throttles": _decode_nvml_throttles(m, int(throttle_mask or 0)),
                 }
             )
@@ -357,6 +371,7 @@ def _parse_nvidia_rows(out: str, fields: tuple[str, ...]) -> list[dict]:
                 "pcie_gen": pcie_gen,
                 "pcie_width": pcie_width,
                 "pcie_label": pcie_label,
+                "pcie_max_gb_s": _pcie_bandwidth_gb_s(pcie_gen, pcie_width),
                 "throttles": [],
             }
         )

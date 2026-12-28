@@ -19,6 +19,11 @@ Includes a lightweight **Windows 11 localhost collector** (`win11_collector.py`)
 ## Key Features
 
 - **ATX Motherboard Layout Mode (`Layout: Motherboard`):** Interactive bus-level PCB schematic showing **Dual-Channel DDR5 (`CH-A A1/A2` + `CH-B B1/B2`)**, **CPU-direct PCIe** (`GPU` slot with **live physical x8/x16 lane pins** + `M.2_1` NVMe), the **`DMI 4.0 x8`** link to the **PCH Chipset**, and chipset-routed **`M.2_2`**, **`PCIe x4`**, **`SATA 1–4`**, **`2.5GbE NIC`**, and **`USB 3.2 / Audio / IRQ`** lines — plus one-click bus filters (`All`, `DDR5 Dual-Ch`, `CPU PCIe`, `DMI ↔ PCH`, `DMA Path`, `IRQ Lines`).
+- **Deep Dive Silicon & Protocol Labs (`Layout: Deep Dive`):** 4 interactive labs going all the way down to the silicon and wire level:
+  1. **CPU Pipeline:** Out-of-order superscalar core (`I-Cache → Branch Predictor → x86 Decode → μOp Cache → Rename/RAT → ROB → Scheduler → 6 Execution Ports`) with live μOps, **`Inject Branch Miss`** pipeline flush, **`Force L3 Miss`**, and log-scale latency ladder (`L1D ~1 ns` → `NVMe ~60 µs`).
+  2. **DDR5 Timing:** 4× 32-bit sub-channels (`128-bit` dual-channel), Bank Groups (`BG0–BG3`), and live **`PRE/tRP/ACT/tRCD/RD/tCL/BL16`** waveform comparing **Row HIT (~14 ns)** vs **Row MISS (~46 ns)**.
+  3. **PCIe Stack:** `TLP → DLLP (SEQ/LCRC/ACK/Credits) → PHY (128b/130b)` with live lane striping and exact bandwidth math (`pcie_max_gb_s` from `win11_collector.py`, e.g., **RTX 4060 Ti `Gen4 x8 = 15.75 GB/s uni / 31.51 GB/s bi`** vs `x16` / `Gen5 x4`).
+  4. **DMA & MSI-X:** Zero-copy NVMe/NIC **Submission Queue (`SQ`)**, **MMIO Doorbell**, **DMA Data Buffer**, **Completion Queue (`CQ`)**, and **`MSI-X` MWr TLP to Local APIC (`0xFEE0_0000`) → Kernel ISR → DPC**.
 - **Low-overhead frontend:** Cached DOM refs and bus anchor geometry (recomputed only on resize), dirty-checked updates that preserve tooltips, outer-halo packet rendering (no slow `shadowBlur`), and automatic pause when the browser tab is hidden.
 - **SSE Live Streaming + Reconnect:** Streams updates over `/api/stream` (with `/api/metrics` fallback), displays a `Reconnecting…` indicator if the collector stops, and auto-throttles background collector loops after 15 s with no open client.
 - **60-sample sparklines:** Live rolling history charts inside CPU, RAM, GPU, NVMe SSD, Network, and Interrupt cards.
