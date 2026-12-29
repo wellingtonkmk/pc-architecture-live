@@ -54,7 +54,7 @@ export function updateConnectModalContent(statusText) {
           </p>
         </div>
         <p class="text-[var(--muted-foreground)]">
-          To see real live hardware telemetry, open <strong>idihome.net</strong> on your <strong>Windows 10/11</strong> or <strong>Linux</strong> PC with the localhost-only agent running.
+          To see real live hardware telemetry, open <strong>pc.idihome.net</strong> on your <strong>Windows 10/11</strong> or <strong>Linux</strong> PC with the localhost-only agent running.
         </p>
       </div>
     `;

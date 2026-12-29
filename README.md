@@ -2,15 +2,15 @@
 
 An interactive visualizer showing how a computer's CPU receives jobs (OS scheduler, system calls, hardware interrupts) and how L1/L2/L3 cache, dual-channel DDR5 RAM, PCIe, GPU, and I/O cards (NVMe SSD, NIC, USB) work together in real time—from high-level block flow down to individual silicon pipeline stages, DRAM timing waveforms, PCIe packet layers, and MSI-X interrupts.
 
-- **Hosted PWA (`https://idihome.net`):** Works on **Windows, Linux, iPhone (Safari), and Android (Chrome)** — *Add to Home Screen* for offline Simulation, Motherboard, all 5 Deep Dive labs, and browser-detected device specs.
+- **Hosted PWA (`https://pc.idihome.net`):** Works on **Windows, Linux, iPhone (Safari), and Android (Chrome)** — *Add to Home Screen* for offline Simulation, Motherboard, all 5 Deep Dive labs, and browser-detected device specs.
 - **Localhost-only live agent (`win11_collector.py` / `pc-architecture-agent.exe`):** Runs on **Windows 10/11** (`pynvml` / `nvidia-smi` / `typeperf` / LHM / HWiNFO64 / PresentMon) and **Linux** (`pynvml` / `nvidia-smi` / `/sys/class/drm` AMD & Intel / `/sys/class/hwmon` temps & fans). **No telemetry ever leaves your PC.**
 
 ---
 
 ## Quick Start
 
-### Hosted Web App (`idihome.net`) — Any Device
-Open **`https://idihome.net`** on Windows, Linux, iPhone, or Android:
+### Hosted Web App (`pc.idihome.net`) — Any Device
+Open **`https://pc.idihome.net`** on Windows, Linux, iPhone, or Android:
 - Without an agent running, the app shows your **real browser-exposed specs** (`This Device (Browser)`) and runs full **Interactive Simulation**, **Motherboard**, and all **5 Deep Dive labs**.
 - On a **Windows 10/11 or Linux PC** running the local agent on `127.0.0.1:8765`, clicking **Connect Local Agent** (or refreshing in Chrome/Edge) streams **that PC's own live metrics** straight over localhost (CORS + Private Network Access enabled — **zero cloud relay**). For Firefox/Safari, click **Open Local Direct (`http://127.0.0.1:8765/`)**.
 
@@ -23,7 +23,7 @@ Open **`https://idihome.net`** on Windows, Linux, iPhone, or Android:
    python -m pip install nvidia-ml-py
    python win11_collector.py
    ```
-3. Your default browser opens to **`http://127.0.0.1:8765/`** (or keep it running and open **`https://idihome.net`**).
+3. Your default browser opens to **`http://127.0.0.1:8765/`** (or keep it running and open **`https://pc.idihome.net`**).
 
 ### Linux Local Agent (Zero Root Required)
 ```bash
@@ -48,7 +48,7 @@ python win11_collector.py --no-sensors
 ```
 
 **Standalone Simulation Mode (no Python required):**
-Open `pc_architecture_live.html` directly (or visit `https://idihome.net`) in any modern browser to explore all three views and trigger sample workloads (`Game Frame`, `Load File (SSD)`, `Net Packet`, `Save File`, `Key / Mouse`, `Compile Task`).
+Open `pc_architecture_live.html` directly (or visit `https://pc.idihome.net`) in any modern browser to explore all three views and trigger sample workloads (`Game Frame`, `Load File (SSD)`, `Net Packet`, `Save File`, `Key / Mouse`, `Compile Task`).
 
 ---
 

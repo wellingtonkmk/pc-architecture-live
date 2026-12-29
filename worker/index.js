@@ -4,12 +4,6 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // Canonicalize www.idihome.net -> https://idihome.net
-    if (url.hostname === "www.idihome.net") {
-      url.hostname = "idihome.net";
-      return Response.redirect(url.toString(), 301);
-    }
-
     if (url.pathname === "/api/ping") {
       return new Response(
         JSON.stringify({

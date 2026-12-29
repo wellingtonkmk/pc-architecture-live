@@ -72,13 +72,12 @@ WEB_MIME_MAP = {
 }
 
 ALLOWED_EXACT_ORIGINS = {
-    "https://idihome.net",
-    "https://www.idihome.net",
+    "https://pc.idihome.net",
 }
 
 
 def _is_allowed_origin(origin: str | None) -> bool:
-    """Allow strictly idihome.net, *.workers.dev, or local loopback origins."""
+    """Allow strictly pc.idihome.net, *.workers.dev, or local loopback origins."""
     if not origin:
         return False
     orig = origin.strip().rstrip("/")

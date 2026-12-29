@@ -1,5 +1,5 @@
 // Cloudflare CLI (cf) configuration for Live PC Architecture Flow
-// Deployed to Workers + Workers Static Assets at https://idihome.net
+// Deployed to Workers + Workers Static Assets at https://pc.idihome.net
 export default {
   name: "pc-architecture-live",
   main: "worker/index.js",
@@ -10,8 +10,7 @@ export default {
     notFoundHandling: "single-page-application",
   },
   routes: [
-    { pattern: "idihome.net", customDomain: true },
-    { pattern: "www.idihome.net", customDomain: true },
+    { pattern: "pc.idihome.net", customDomain: true },
   ],
   observability: {
     enabled: true,

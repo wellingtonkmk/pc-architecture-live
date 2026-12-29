@@ -335,13 +335,13 @@ def test_parse_dpc_isr_and_presentmon():
 
 
 def test_cors_origin_allowlist():
-    assert wc._is_allowed_origin("https://idihome.net") is True
-    assert wc._is_allowed_origin("https://www.idihome.net") is True
+    assert wc._is_allowed_origin("https://pc.idihome.net") is True
+    assert wc._is_allowed_origin("https://idihome.net") is False
     assert wc._is_allowed_origin("http://127.0.0.1:8765") is True
     assert wc._is_allowed_origin("http://localhost:3000") is True
     assert wc._is_allowed_origin("https://pc-arch.skwkks.workers.dev") is True
     assert wc._is_allowed_origin("https://evil.example.com") is False
-    assert wc._is_allowed_origin("http://idihome.net.evil.com") is False
+    assert wc._is_allowed_origin("http://pc.idihome.net.evil.com") is False
 
 
 def test_resolve_web_asset_blocks_traversal():
@@ -416,15 +416,15 @@ def test_http_endpoints_and_sse_stream():
             mf = json.loads(mf_resp.read().decode())
             assert mf["short_name"] == "PC Arch Live"
 
-        # Verify CORS + Private Network Access preflight for https://idihome.net
+        # Verify CORS + Private Network Access preflight for https://pc.idihome.net
         opt_req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/metrics",
             method="OPTIONS",
-            headers={"Origin": "https://idihome.net", "Access-Control-Request-Private-Network": "true"},
+            headers={"Origin": "https://pc.idihome.net", "Access-Control-Request-Private-Network": "true"},
         )
         with urllib.request.urlopen(opt_req, timeout=2) as opt_resp:
             assert opt_resp.status == 204
-            assert opt_resp.headers.get("Access-Control-Allow-Origin") == "https://idihome.net"
+            assert opt_resp.headers.get("Access-Control-Allow-Origin") == "https://pc.idihome.net"
             assert opt_resp.headers.get("Access-Control-Allow-Private-Network") == "true"
 
         health = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2).read().decode())
@@ -433,9 +433,9 @@ def test_http_endpoints_and_sse_stream():
         assert "sensors_available" in health
         assert health["presentmon_status"] == "disabled"
 
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/metrics", headers={"Origin": "https://idihome.net"})
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/metrics", headers={"Origin": "https://pc.idihome.net"})
         with urllib.request.urlopen(req, timeout=2) as mresp:
-            assert mresp.headers.get("Access-Control-Allow-Origin") == "https://idihome.net"
+            assert mresp.headers.get("Access-Control-Allow-Origin") == "https://pc.idihome.net"
             snap = json.loads(mresp.read().decode())
         assert "specs" in snap
         assert "access" in snap and "is_admin" in snap["access"]
