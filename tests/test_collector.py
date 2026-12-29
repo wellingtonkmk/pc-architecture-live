@@ -339,7 +339,7 @@ def test_cors_origin_allowlist():
     assert wc._is_allowed_origin("https://idihome.net") is False
     assert wc._is_allowed_origin("http://127.0.0.1:8765") is True
     assert wc._is_allowed_origin("http://localhost:3000") is True
-    assert wc._is_allowed_origin("https://pc-arch.skwkks.workers.dev") is True
+    assert wc._is_allowed_origin("https://pc-arch.example.workers.dev") is True
     assert wc._is_allowed_origin("https://evil.example.com") is False
     assert wc._is_allowed_origin("http://pc.idihome.net.evil.com") is False
 

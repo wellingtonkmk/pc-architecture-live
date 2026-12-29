@@ -15,7 +15,7 @@ Open **`https://pc.idihome.net`** on Windows, Linux, macOS, iPhone, or Android:
 - On a **Windows 10/11, Linux, or macOS computer** running the local agent on `127.0.0.1:8765`, clicking **Connect Local Agent** (or refreshing in Chrome/Edge) streams **that machine's own live metrics** straight over localhost (CORS + Private Network Access enabled — **zero cloud relay**). For Firefox/Safari, click **Open Local Direct (`http://127.0.0.1:8765/`)**.
 
 ### Standalone Agent Binaries (No Python Required)
-Built automatically by `.github/workflows/release-agent.yml` on `v*` tag pushes or manual dispatch (**[GitHub Releases](https://github.com/wellingtonkmk/pc-architecture-live/releases/latest)** — sign in to GitHub while the repository is private):
+Built automatically by `.github/workflows/release-agent.yml` on `v*` tag pushes or manual dispatch (**[GitHub Releases](https://github.com/wellingtonkmk/pc-architecture-live/releases/latest)** — public read-only, no GitHub sign-in required):
 
 | OS | Direct Download (`latest`) | Size | How to run |
 |---|---|---|---|

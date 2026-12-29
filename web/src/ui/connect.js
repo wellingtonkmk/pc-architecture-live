@@ -108,7 +108,7 @@ python3 win11_collector.py</pre>
   `;
 
   const ordered = os === 'macos' ? macBlock + winBlock + linuxBlock : (os === 'linux' ? linuxBlock + winBlock + macBlock : winBlock + macBlock + linuxBlock);
-  dom.connectOsBody.innerHTML = `<div class="space-y-2.5 text-xs leading-relaxed">${ordered}<div class="text-[var(--muted-foreground)] text-center"><a class="underline hover:text-[var(--foreground)]" href="${RELEASES_URL}" target="_blank" rel="noopener">View all releases &amp; checksums on GitHub</a> (private repo requires GitHub sign-in).</div></div>`;
+  dom.connectOsBody.innerHTML = `<div class="space-y-2.5 text-xs leading-relaxed">${ordered}<div class="text-[var(--muted-foreground)] text-center"><a class="underline hover:text-[var(--foreground)]" href="${RELEASES_URL}" target="_blank" rel="noopener">View all releases &amp; checksums on GitHub</a> (no sign-in required).</div></div>`;
 }
 
 export function openConnectModal(statusText) {
