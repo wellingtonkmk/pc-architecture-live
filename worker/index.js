@@ -1,5 +1,5 @@
-// Thin Cloudflare Worker serving modular PWA Static Assets with security headers.
-// Zero user telemetry ever touches this Worker (strictly localhost-only collector design).
+// Optional thin Cloudflare Worker wrapper (cloudflare.config.ts currently deploys ./web static assets directly via web/_headers).
+// Zero user telemetry ever touches Cloudflare (strictly localhost-only collector design).
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -10,7 +10,7 @@ export default {
           ok: true,
           app: "pc-architecture-live",
           mode: "localhost-only",
-          hint: "Run the Windows/Linux local agent on 127.0.0.1:8765 to stream your PC's own live metrics.",
+          hint: "Run the Windows/Linux/macOS local agent on 127.0.0.1:8765 to stream your PC's own live metrics.",
         }),
         {
           status: 200,
@@ -25,6 +25,7 @@ export default {
 
     const res = await env.ASSETS.fetch(request);
     const headers = new Headers(res.headers);
+    headers.set("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' http://127.0.0.1:8765; object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
     headers.set("x-content-type-options", "nosniff");
     headers.set("referrer-policy", "strict-origin-when-cross-origin");
     headers.set("x-frame-options", "SAMEORIGIN");

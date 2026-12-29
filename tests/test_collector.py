@@ -339,9 +339,20 @@ def test_cors_origin_allowlist():
     assert wc._is_allowed_origin("https://idihome.net") is False
     assert wc._is_allowed_origin("http://127.0.0.1:8765") is True
     assert wc._is_allowed_origin("http://localhost:3000") is True
-    assert wc._is_allowed_origin("https://pc-arch.example.workers.dev") is True
+    assert wc._is_allowed_origin("http://[::1]:8765") is True
+    assert wc._is_allowed_origin("https://pc-arch.example.workers.dev") is False
+    assert wc._is_allowed_origin("https://evil.workers.dev") is False
     assert wc._is_allowed_origin("https://evil.example.com") is False
     assert wc._is_allowed_origin("http://pc.idihome.net.evil.com") is False
+
+
+def test_host_header_allowlist():
+    assert wc._is_allowed_host("127.0.0.1:8765") is True
+    assert wc._is_allowed_host("localhost:8765") is True
+    assert wc._is_allowed_host("[::1]:8765") is True
+    assert wc._is_allowed_host("127.0.0.1") is True
+    assert wc._is_allowed_host("evil.example.com") is False
+    assert wc._is_allowed_host("127.0.0.1.evil.com:8765") is False
 
 
 def test_resolve_web_asset_blocks_traversal():
@@ -481,6 +492,19 @@ def test_http_endpoints_and_sse_stream():
         assert "threads" in snap["processes"][0]
         assert "io_read_kb_s" in snap["processes"][0]
 
+        # Disallowed Host header (DNS rebinding) must return 403
+        bad_host_req = urllib.request.Request(f"http://127.0.0.1:{port}/api/metrics", headers={"Host": "evil.example.com"})
+        try:
+            urllib.request.urlopen(bad_host_req, timeout=2)
+            assert False, "Expected HTTP 403 for disallowed Host header"
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+
+        # Disallowed *.workers.dev origin must not receive CORS header
+        bad_orig_req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", headers={"Origin": "https://evil.workers.dev"})
+        with urllib.request.urlopen(bad_orig_req, timeout=2) as br:
+            assert br.headers.get("Access-Control-Allow-Origin") is None
+
         # SSE stream returns valid `data: {...}` line immediately
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stream", timeout=3) as resp:
             first_line = resp.readline().decode("utf-8").strip()
@@ -489,5 +513,27 @@ def test_http_endpoints_and_sse_stream():
             assert "cpu" in payload and "gpu" in payload and "sensors" in payload and "etw" in payload
     finally:
         col.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_read_lhm_url_blocks_redirects():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", "https://evil.example.com/data.json")
+            self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), RedirectHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        assert wc._read_lhm_url(f"http://127.0.0.1:{port}/data.json", timeout=1.0) is None
+    finally:
         srv.shutdown()
         srv.server_close()

@@ -77,7 +77,7 @@ ALLOWED_EXACT_ORIGINS = {
 
 
 def _is_allowed_origin(origin: str | None) -> bool:
-    """Allow strictly pc.idihome.net, *.workers.dev, or local loopback origins."""
+    """Allow strictly pc.idihome.net or local loopback origins (no wildcard *.workers.dev)."""
     if not origin:
         return False
     orig = origin.strip().rstrip("/")
@@ -86,13 +86,24 @@ def _is_allowed_origin(origin: str | None) -> bool:
     try:
         parsed = urllib.parse.urlparse(orig)
         host = (parsed.hostname or "").lower()
-        if parsed.scheme in ("http", "https") and host in ("127.0.0.1", "localhost"):
-            return True
-        if parsed.scheme == "https" and host.endswith(".workers.dev"):
+        if parsed.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
             return True
     except Exception:
         return False
     return False
+
+
+def _is_allowed_host(host_header: str | None) -> bool:
+    """Allow only loopback Host headers to protect against DNS rebinding."""
+    if not host_header:
+        return True
+    raw = host_header.strip()
+    try:
+        parsed = urllib.parse.urlparse(f"http://{raw}")
+        host = (parsed.hostname or "").lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+    except Exception:
+        return False
 
 
 def _resolve_web_asset(req_path: str) -> Path | None:
@@ -932,12 +943,20 @@ def _parse_lhm_json(raw_json: str) -> dict:
     }
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
 def _read_lhm_url(url: str, timeout: float = 1.2) -> dict | None:
     if not url or not _is_loopback_url(url):
         return None
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
         parsed = _parse_lhm_json(raw)
         return parsed if parsed["available"] else None
@@ -1952,17 +1971,26 @@ def make_handler(collector: TelemetryCollector):
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
                 self.send_header("Access-Control-Allow-Private-Network", "true")
 
+        def _check_host(self) -> bool:
+            if not _is_allowed_host(self.headers.get("Host")):
+                self._send_bytes(403, b"Forbidden host", "text/plain; charset=utf-8")
+                return False
+            return True
+
         def _send_bytes(self, code: int, body: bytes, content_type: str, cors: bool = False) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             if cors:
                 self._write_cors_headers()
             self.end_headers()
             self.wfile.write(body)
 
         def do_OPTIONS(self) -> None:
+            if not self._check_host():
+                return
             path = self.path.split("?", 1)[0]
             if path.startswith("/api/"):
                 self.send_response(204)
@@ -1973,6 +2001,8 @@ def make_handler(collector: TelemetryCollector):
             self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
 
         def do_GET(self) -> None:
+            if not self._check_host():
+                return
             path = self.path.split("?", 1)[0]
 
             if path == "/api/metrics":
@@ -1985,6 +2015,7 @@ def make_handler(collector: TelemetryCollector):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Connection", "close")
                 self.send_header("X-Accel-Buffering", "no")
                 self._write_cors_headers()
