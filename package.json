@@ -1,0 +1,8 @@
+{
+  "name": "pc-architecture-live",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "npx --yes cf@latest deploy ./web"
+  }
+}
