@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,11 +94,35 @@ def main() -> None:
 
     if LEGACY_HTML.is_file():
         legacy = LEGACY_HTML.read_text(encoding="utf-8")
-        m = re.search(r"<script>(.*)</script>", legacy, re.S)
-        if m:
-            check_html_and_svg(LEGACY_HTML, m.group(1), "legacy HTML")
+
+        class _InlineScriptExtractor(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__(convert_charrefs=False)
+                self._in_script = False
+                self._buf: list[str] = []
+                self.scripts: list[str] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                if tag.lower() == "script" and not attrs:
+                    self._in_script = True
+                    self._buf = []
+
+            def handle_data(self, data: str) -> None:
+                if self._in_script:
+                    self._buf.append(data)
+
+            def handle_endtag(self, tag: str) -> None:
+                if tag.lower() == "script" and self._in_script:
+                    self._in_script = False
+                    self.scripts.append("".join(self._buf))
+
+        parser = _InlineScriptExtractor()
+        parser.feed(legacy)
+        inline_js = parser.scripts[0] if parser.scripts else None
+        if inline_js:
+            check_html_and_svg(LEGACY_HTML, inline_js, "legacy HTML")
             with tempfile.NamedTemporaryFile(suffix=".js", mode="w", encoding="utf-8") as f:
-                f.write(m.group(1))
+                f.write(inline_js)
                 f.flush()
                 r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
                 if r.returncode != 0:

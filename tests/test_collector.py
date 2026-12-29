@@ -344,6 +344,10 @@ def test_cors_origin_allowlist():
     assert wc._is_allowed_origin("https://evil.workers.dev") is False
     assert wc._is_allowed_origin("https://evil.example.com") is False
     assert wc._is_allowed_origin("http://pc.idihome.net.evil.com") is False
+    assert wc._allowed_origin_value("https://pc.idihome.net\r\nX-Injected: 1") is None
+    assert wc._allowed_origin_value("http://127.0.0.1:8765") == "http://127.0.0.1:8765"
+    assert wc._allowed_origin_value("http://[::1]:8765") == "http://[::1]:8765"
+    assert wc._allowed_origin_value("http://127.0.0.1:99999") is None
 
 
 def test_host_header_allowlist():

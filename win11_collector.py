@@ -76,21 +76,38 @@ ALLOWED_EXACT_ORIGINS = {
 }
 
 
-def _is_allowed_origin(origin: str | None) -> bool:
-    """Allow strictly pc.idihome.net or local loopback origins (no wildcard *.workers.dev)."""
-    if not origin:
-        return False
+def _allowed_origin_value(origin: str | None) -> str | None:
+    """Return a canonical allowlisted Origin literal (preventing CR/LF splitting), or None."""
+    if not origin or "\r" in origin or "\n" in origin:
+        return None
     orig = origin.strip().rstrip("/")
     if orig in ALLOWED_EXACT_ORIGINS:
-        return True
+        return "https://pc.idihome.net"
     try:
         parsed = urllib.parse.urlparse(orig)
-        host = (parsed.hostname or "").lower()
-        if parsed.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
-            return True
+        if parsed.path or parsed.query or parsed.fragment or parsed.username or parsed.password:
+            return None
+        scheme = {"http": "http", "https": "https"}.get(parsed.scheme.lower())
+        host = {
+            "127.0.0.1": "127.0.0.1",
+            "localhost": "localhost",
+            "::1": "[::1]",
+        }.get((parsed.hostname or "").lower())
+        if scheme is None or host is None:
+            return None
+        port = parsed.port
+        if port is not None:
+            if not (1 <= port <= 65535):
+                return None
+            return f"{scheme}://{host}:{int(port)}"
+        return f"{scheme}://{host}"
     except Exception:
-        return False
-    return False
+        return None
+
+
+def _is_allowed_origin(origin: str | None) -> bool:
+    """Allow strictly pc.idihome.net or local loopback origins (no wildcard *.workers.dev)."""
+    return _allowed_origin_value(origin) is not None
 
 
 def _is_allowed_host(host_header: str | None) -> bool:
@@ -106,23 +123,38 @@ def _is_allowed_host(host_header: str | None) -> bool:
         return False
 
 
-def _resolve_web_asset(req_path: str) -> Path | None:
-    """Safely map an HTTP path to a file inside web/, preventing path traversal."""
+def _build_web_asset_index() -> dict[str, Path]:
+    """Pre-index allowed static files under web/ so request paths are pure dict lookups."""
+    index: dict[str, Path] = {}
     if not WEB_DIR.is_dir():
-        return None
-    rel = req_path.split("?", 1)[0].lstrip("/")
-    if not rel or rel == "pc_architecture_live.html":
-        rel = "index.html"
-    if ".." in Path(rel).parts:
-        return None
-    candidate = (WEB_DIR / rel).resolve()
-    try:
-        candidate.relative_to(WEB_DIR.resolve())
-    except ValueError:
-        return None
-    if candidate.suffix.lower() not in WEB_ALLOWED_EXTS or not candidate.is_file():
-        return None
-    return candidate
+        return index
+    web_root = WEB_DIR.resolve()
+    for p in web_root.rglob("*"):
+        if not p.is_file() or p.is_symlink() or p.suffix.lower() not in WEB_ALLOWED_EXTS:
+            continue
+        try:
+            rel = p.resolve().relative_to(web_root).as_posix()
+        except ValueError:
+            continue
+        index[f"/{rel}"] = p.resolve()
+    if "/index.html" in index:
+        index["/"] = index["/index.html"]
+        index["/pc_architecture_live.html"] = index["/index.html"]
+    return index
+
+
+WEB_ASSET_INDEX: dict[str, Path] = _build_web_asset_index()
+STATIC_ASSET_MAP: dict[str, Path] = {
+    "/offline.css": (BASE_DIR / "offline.css").resolve(),
+}
+
+
+def _resolve_web_asset(req_path: str) -> Path | None:
+    """Safely look up a pre-indexed file inside web/ (zero path joining on request input)."""
+    key = req_path.split("?", 1)[0]
+    if not key.startswith("/"):
+        key = "/" + key
+    return WEB_ASSET_INDEX.get(key)
 
 NVIDIA_RICH_FIELDS = (
     "name",
@@ -1963,9 +1995,9 @@ def make_handler(collector: TelemetryCollector):
             return
 
         def _write_cors_headers(self) -> None:
-            origin = self.headers.get("Origin")
-            if _is_allowed_origin(origin):
-                self.send_header("Access-Control-Allow-Origin", origin.strip().rstrip("/"))
+            allowed = _allowed_origin_value(self.headers.get("Origin"))
+            if allowed is not None:
+                self.send_header("Access-Control-Allow-Origin", allowed)
                 self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
@@ -2047,25 +2079,23 @@ def make_handler(collector: TelemetryCollector):
                 self._send_bytes(200, json.dumps(health).encode("utf-8"), "application/json; charset=utf-8", cors=True)
                 return
 
-            # Prefer modular PWA assets under web/ (bundled via PyInstaller --add-data)
+            # Prefer modular PWA assets under web/ (pre-indexed allowlist, bundled via PyInstaller --add-data)
             web_asset = _resolve_web_asset(path)
             if web_asset is not None:
-                ctype = WEB_MIME_MAP.get(web_asset.suffix.lower()) or mimetypes.guess_type(str(web_asset))[0] or "application/octet-stream"
+                ctype = WEB_MIME_MAP.get(web_asset.suffix.lower(), "application/octet-stream")
                 self._send_bytes(200, web_asset.read_bytes(), ctype)
                 return
 
             # Legacy fallback to single-file HTML / offline.css
             if path in ("/", "/index.html", "/pc_architecture_live.html") and HTML_FILE.exists():
-                ctype = mimetypes.guess_type(str(HTML_FILE))[0] or "text/html"
-                self._send_bytes(200, HTML_FILE.read_bytes(), f"{ctype}; charset=utf-8")
+                self._send_bytes(200, HTML_FILE.read_bytes(), "text/html; charset=utf-8")
                 return
 
-            if path.startswith("/") and path[1:] in STATIC_ALLOWLIST:
-                asset = BASE_DIR / path[1:]
-                if asset.is_file():
-                    ctype = mimetypes.guess_type(str(asset))[0] or "text/css"
-                    self._send_bytes(200, asset.read_bytes(), f"{ctype}; charset=utf-8")
-                    return
+            static_asset = STATIC_ASSET_MAP.get(path)
+            if static_asset is not None and static_asset.is_file():
+                ctype = WEB_MIME_MAP.get(static_asset.suffix.lower(), "text/css; charset=utf-8")
+                self._send_bytes(200, static_asset.read_bytes(), ctype)
+                return
 
             self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
 
