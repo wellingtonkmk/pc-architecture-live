@@ -71,6 +71,16 @@ export function updateConnectModalContent(statusText) {
       </ol>
     </div>
   `;
+  const macBlock = `
+    <div class="rounded-lg border ${os === 'macos' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-1.5">
+      <div class="font-semibold text-[var(--foreground)]">macOS (Apple Silicon &amp; Intel — zero sudo)</div>
+      <ol class="list-decimal pl-4 space-y-1 text-[var(--muted-foreground)]">
+        <li>Download <code>pc-architecture-agent-macos</code> from <a class="underline text-[var(--primary)]" href="${RELEASES_URL}" target="_blank" rel="noopener">GitHub Releases</a>, run <code>chmod +x pc-architecture-agent-macos &amp;&amp; ./pc-architecture-agent-macos</code> (or run <code>python3 win11_collector.py</code>).</li>
+        <li>Reads CPU/RAM/Disk/Net via <code>psutil</code>, specs via <code>system_profiler</code>, and GPU load via <code>ioreg IOAccelerator</code>.</li>
+        <li>On Safari, use <strong>Open Local Direct (127.0.0.1:8765)</strong> to avoid HTTPS→HTTP loopback blocking.</li>
+      </ol>
+    </div>
+  `;
   const linuxBlock = `
     <div class="rounded-lg border ${os === 'linux' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-1.5">
       <div class="font-semibold text-[var(--foreground)]">Linux (NVIDIA / AMD / Intel + hwmon)</div>
@@ -78,11 +88,12 @@ export function updateConnectModalContent(statusText) {
 cd pc-architecture-live
 python3 -m pip install psutil
 python3 win11_collector.py</pre>
-      <p class="text-[var(--muted-foreground)]">Reads <code>pynvml</code>/<code>nvidia-smi</code> for NVIDIA, <code>/sys/class/drm</code> for AMD/Intel, and <code>/sys/class/hwmon</code> for temps &amp; fans — zero root needed.</p>
+      <p class="text-[var(--muted-foreground)]">Or download standalone <code>pc-architecture-agent-linux</code> from <a class="underline text-[var(--primary)]" href="${RELEASES_URL}" target="_blank" rel="noopener">GitHub Releases</a>. Reads <code>pynvml</code>/<code>nvidia-smi</code>, <code>/sys/class/drm</code>, and <code>/sys/class/hwmon</code> — zero root needed.</p>
     </div>
   `;
 
-  dom.connectOsBody.innerHTML = `<div class="space-y-2.5 text-xs leading-relaxed">${os === 'linux' ? linuxBlock + winBlock : winBlock + linuxBlock}</div>`;
+  const ordered = os === 'macos' ? macBlock + winBlock + linuxBlock : (os === 'linux' ? linuxBlock + winBlock + macBlock : winBlock + macBlock + linuxBlock);
+  dom.connectOsBody.innerHTML = `<div class="space-y-2.5 text-xs leading-relaxed">${ordered}</div>`;
 }
 
 export function openConnectModal(statusText) {

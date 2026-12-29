@@ -1432,6 +1432,145 @@ def _read_linux_hwmon(hwmon_root: Path = Path("/sys/class/hwmon")) -> dict | Non
     }
 
 
+_IOREG_INT_RE = re.compile(r'"([^"]+)"\s*=\s*(\d+)')
+
+
+def _parse_macos_hardware_json(raw_json: str) -> tuple[dict, str, float | None]:
+    """Parse system_profiler SPHardwareDataType SPDisplaysDataType -json output."""
+    specs = {
+        "available": False,
+        "cpu_name": None,
+        "board_name": None,
+        "ram_sticks": [],
+        "ram_speed_mts": None,
+        "ram_channel_mode": None,
+        "disks": [],
+    }
+    gpu_name = ""
+    vram_total_gb = None
+    if not raw_json or not raw_json.strip():
+        return specs, gpu_name, vram_total_gb
+    try:
+        data = json.loads(raw_json)
+    except Exception:
+        return specs, gpu_name, vram_total_gb
+
+    hw_list = data.get("SPHardwareDataType") or []
+    if hw_list and isinstance(hw_list[0], dict):
+        hw = hw_list[0]
+        specs["cpu_name"] = (hw.get("chip_type") or hw.get("cpu_type") or "").strip() or None
+        m_name = (hw.get("machine_name") or "").strip()
+        m_model = (hw.get("machine_model") or "").strip()
+        if m_name and m_model:
+            specs["board_name"] = f"{m_name} ({m_model})"
+        else:
+            specs["board_name"] = m_name or m_model or None
+        if specs["cpu_name"] or specs["board_name"]:
+            specs["available"] = True
+
+    disp_list = data.get("SPDisplaysDataType") or []
+    for disp in disp_list:
+        if not isinstance(disp, dict):
+            continue
+        nm = (disp.get("sppci_model") or disp.get("_name") or "").strip()
+        if nm and not gpu_name:
+            gpu_name = nm
+        raw_vram = disp.get("spdisplays_vram") or disp.get("spdisplays_vram_shared") or ""
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(GB|MB)", str(raw_vram), re.I)
+        if m and vram_total_gb is None:
+            val = float(m.group(1))
+            vram_total_gb = round(val / 1024.0, 2) if m.group(2).upper() == "MB" else round(val, 2)
+
+    return specs, gpu_name, vram_total_gb
+
+
+def _detect_macos_hw() -> tuple[dict, str, float | None]:
+    if sys.platform != "darwin":
+        return _parse_macos_hardware_json("")
+    out = ""
+    try:
+        out = _run_hidden(
+            ["system_profiler", "SPHardwareDataType", "SPDisplaysDataType", "-json"],
+            timeout=6.0,
+        )
+    except Exception:
+        out = ""
+    specs, gpu_name, vram_gb = _parse_macos_hardware_json(out)
+    if not specs.get("cpu_name"):
+        try:
+            cpu_brand = _run_hidden(["sysctl", "-n", "machdep.cpu.brand_string"], timeout=2.0)
+            if cpu_brand:
+                specs["cpu_name"] = cpu_brand
+                specs["available"] = True
+        except Exception:
+            pass
+    if not specs.get("board_name"):
+        try:
+            model = _run_hidden(["sysctl", "-n", "hw.model"], timeout=2.0)
+            if model:
+                specs["board_name"] = model
+                specs["available"] = True
+        except Exception:
+            pass
+    return specs, gpu_name, vram_gb
+
+
+def _parse_macos_ioreg_gpu(raw_text: str, cached_name: str = "", vram_total_gb: float | None = None) -> dict | None:
+    """Parse `ioreg -r -d 1 -w 0 -c IOAccelerator` PerformanceStatistics without sudo."""
+    if not raw_text:
+        return None
+    best: dict | None = None
+    # Split blocks per IOAccelerator entry so multi-GPU Intel+AMD Macs pick discrete/active
+    blocks = re.split(r"\+-o\s+", raw_text)
+    for blk in blocks:
+        if "PerformanceStatistics" not in blk:
+            continue
+        m_dict = re.search(r'"PerformanceStatistics"\s*=\s*\{([^}]+)\}', blk)
+        if not m_dict:
+            continue
+        kv = {k.lower(): int(v) for k, v in _IOREG_INT_RE.findall(m_dict.group(1))}
+        util = kv.get("device utilization %")
+        if util is None:
+            util = kv.get("renderer utilization %")
+        if util is None:
+            continue
+        vram_bytes = kv.get("vram,usedbytes") or kv.get("vramusedbytes") or kv.get("in use system memory")
+        temp_c = kv.get("temperature(c)")
+        fan_pct = kv.get("fan speed(%)")
+        clk_gpu = kv.get("core clock(mhz)")
+        clk_mem = kv.get("memory clock(mhz)")
+        pwr_w = kv.get("total power(w)")
+
+        g = _empty_gpu_dict(name=cached_name or "macOS GPU", source="ioreg")
+        g.update(
+            {
+                "available": True,
+                "util_pct": float(max(0, min(100, util))),
+                "vram_used_gb": round(vram_bytes / (1024**3), 2) if vram_bytes is not None else None,
+                "vram_total_gb": vram_total_gb,
+                "temp_c": float(temp_c) if temp_c is not None and 0 < temp_c < 130 else None,
+                "fan_pct": float(fan_pct) if fan_pct is not None and 0 <= fan_pct <= 100 else None,
+                "clock_gpu_mhz": int(clk_gpu) if clk_gpu else None,
+                "clock_mem_mhz": int(clk_mem) if clk_mem else None,
+                "power_w": float(pwr_w) if pwr_w is not None and 0 <= pwr_w < 600 else None,
+                "gpus_count": 1,
+            }
+        )
+        if best is None or g["util_pct"] > best["util_pct"] or (g["vram_used_gb"] or 0) > (best["vram_used_gb"] or 0):
+            best = g
+    return best
+
+
+def _read_macos_gpu(cached_name: str, vram_total_gb: float | None = None) -> dict | None:
+    if sys.platform != "darwin" or not shutil.which("ioreg"):
+        return None
+    try:
+        out = _run_hidden(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], timeout=2.5)
+        return _parse_macos_ioreg_gpu(out, cached_name=cached_name, vram_total_gb=vram_total_gb)
+    except Exception:
+        return None
+
+
 class TelemetryCollector:
     def __init__(
         self,
@@ -1460,6 +1599,7 @@ class TelemetryCollector:
         self._nvidia_exe = None if self._nvml.available else _find_nvidia_smi()
         self._nvidia_rich_ok = True
         self._cached_gpu_name = "" if (self._nvml.available or self._nvidia_exe) else _detect_gpu_name_windows()
+        self._macos_vram_total_gb: float | None = None
         self._typeperf: TypeperfGpuStream | None = None
         if not self._nvml.available and not self._nvidia_exe and sys.platform == "win32":
             tp = TypeperfGpuStream(self._cached_gpu_name)
@@ -1506,6 +1646,12 @@ class TelemetryCollector:
             specs = _detect_windows_specs()
         elif sys.platform.startswith("linux"):
             specs = _detect_linux_specs()
+        elif sys.platform == "darwin":
+            specs, gpu_name, vram_gb = _detect_macos_hw()
+            if gpu_name and not self._cached_gpu_name:
+                self._cached_gpu_name = gpu_name
+            if vram_gb is not None:
+                self._macos_vram_total_gb = vram_gb
         else:
             return
         with self._lock:
@@ -1600,6 +1746,9 @@ class TelemetryCollector:
                 interval = 2.5
             elif sys.platform.startswith("linux"):
                 data = _read_linux_drm_gpu()
+                interval = 1.5
+            elif sys.platform == "darwin":
+                data = _read_macos_gpu(self._cached_gpu_name, self._macos_vram_total_gb)
                 interval = 1.5
 
             if data is not None:
@@ -1893,7 +2042,7 @@ def make_handler(collector: TelemetryCollector):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Live Windows 11 PC telemetry bridge for Live PC Architecture Flow.")
+    parser = argparse.ArgumentParser(description="Localhost-only Windows/Linux/macOS telemetry bridge for Live PC Architecture Flow.")
     parser.add_argument("--port", type=int, default=8765, help="Localhost port (default: 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the browser")
     parser.add_argument("--lhm-url", default=DEFAULT_LHM_URL, help=f"LibreHardwareMonitor localhost JSON URL (default: {DEFAULT_LHM_URL})")
@@ -1914,20 +2063,33 @@ def main() -> None:
     )
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(collector))
     url = f"http://127.0.0.1:{args.port}/"
+    os_name = "Windows 11" if sys.platform == "win32" else ("macOS" if sys.platform == "darwin" else "Linux")
     gpu_backend = (
         "pynvml (direct C-API)"
         if collector._nvml.available
-        else ("nvidia-smi" if collector._nvidia_exe else ("typeperf stream" if collector._typeperf else "win-counters / none"))
+        else (
+            "nvidia-smi"
+            if collector._nvidia_exe
+            else (
+                "typeperf stream"
+                if collector._typeperf
+                else ("ioreg IOAccelerator" if sys.platform == "darwin" else ("linux-drm / sysfs" if sys.platform.startswith("linux") else "win-counters / none"))
+            )
+        )
     )
     priv_label = "Administrator (elevated)" if collector.is_admin else "Standard user (no elevation needed)"
     sensors_label = (
         "disabled"
         if args.no_sensors
-        else (f"HWiNFO CSV + LHM ({lhm_url})" if hwinfo_csv else f"auto-probe LHM ({lhm_url})")
+        else (
+            "Linux /sys/class/hwmon"
+            if sys.platform.startswith("linux")
+            else ("macOS native (no sudo)" if sys.platform == "darwin" else (f"HWiNFO CSV + LHM ({lhm_url})" if hwinfo_csv else f"auto-probe LHM ({lhm_url})"))
+        )
     )
 
     print("=" * 64)
-    print(" Live PC Architecture Flow — Windows 11 Telemetry Server")
+    print(f" Live PC Architecture Flow — {os_name} Telemetry Server")
     print("=" * 64)
     print(f" URL (localhost only): {url}")
     print(f" Stream API (SSE):     {url}api/stream")

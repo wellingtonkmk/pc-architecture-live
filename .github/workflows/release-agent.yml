@@ -24,6 +24,9 @@ jobs:
       - name: Build pc-architecture-agent.exe
         run: |
           pyinstaller --onefile --clean --name pc-architecture-agent --add-data "web;web" win11_collector.py
+      - name: Smoke test Windows .exe
+        run: |
+          .\dist\pc-architecture-agent.exe --help
       - name: Upload Windows .exe artifact
         uses: actions/upload-artifact@v4
         with:
@@ -44,24 +47,53 @@ jobs:
       - name: Build pc-architecture-agent-linux
         run: |
           pyinstaller --onefile --clean --name pc-architecture-agent-linux --add-data "web:web" win11_collector.py
+      - name: Smoke test Linux binary
+        run: |
+          chmod +x dist/pc-architecture-agent-linux
+          ./dist/pc-architecture-agent-linux --help
       - name: Upload Linux binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: pc-architecture-agent-linux
           path: dist/pc-architecture-agent-linux
 
+  build-macos-binary:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install psutil pyinstaller
+      - name: Build pc-architecture-agent-macos
+        run: |
+          pyinstaller --onefile --clean --name pc-architecture-agent-macos --add-data "web:web" win11_collector.py
+      - name: Smoke test macOS binary
+        run: |
+          chmod +x dist/pc-architecture-agent-macos
+          ./dist/pc-architecture-agent-macos --help
+      - name: Upload macOS binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pc-architecture-agent-macos
+          path: dist/pc-architecture-agent-macos
+
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows-exe, build-linux-binary]
+    needs: [build-windows-exe, build-linux-binary, build-macos-binary]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Create GitHub Release with binaries
+      - name: Create GitHub Release with all 3 OS binaries
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
             artifacts/pc-architecture-agent-windows/pc-architecture-agent.exe
             artifacts/pc-architecture-agent-linux/pc-architecture-agent-linux
+            artifacts/pc-architecture-agent-macos/pc-architecture-agent-macos

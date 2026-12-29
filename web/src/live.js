@@ -27,12 +27,18 @@ export function getAgentDirectUrl() {
   return `${DEFAULT_AGENT_ORIGIN}/`;
 }
 
+function osLabelForPlatform(plat) {
+  if (plat === 'darwin') return 'macOS';
+  if (plat === 'linux') return 'Linux';
+  return 'Windows 11';
+}
+
 export function setConnBadge(mode) {
   state.connState = mode;
   if (mode === 'live') {
     dom.sourceDot.classList.remove('hidden');
     dom.sourceDot.style.background = theme.dma;
-    const osTag = state.liveData && state.liveData.platform === 'linux' ? 'Linux' : 'Windows 11';
+    const osTag = osLabelForPlatform(state.liveData && state.liveData.platform);
     dom.sourceText.textContent = `Live: ${osTag}`;
     dom.sourceBadge.style.borderColor = theme.dma;
     dom.sourceBadge.style.color = theme.fg;
@@ -61,7 +67,7 @@ export function setSourceMode(isLive) {
     dom.schedDesc.textContent = 'Real top local processes feeding CPU cores. Click a pill to inspect RAM, threads & disk I/O.';
     dom.btnAuto.disabled = true; dom.btnAuto.style.opacity = '0.45';
     setConnBadge('live');
-    const osTag = state.liveData && state.liveData.platform === 'linux' ? 'Linux' : 'Windows 11';
+    const osTag = osLabelForPlatform(state.liveData && state.liveData.platform);
     pushLog('dma', 'Collector', `Connected to local ${osTag} agent (127.0.0.1)`);
   } else {
     dom.btnSource.textContent = 'Source: Sim';

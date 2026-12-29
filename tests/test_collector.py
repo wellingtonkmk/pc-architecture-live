@@ -397,6 +397,38 @@ def test_linux_drm_gpu_and_hwmon(tmp_path):
     assert sn["fan_rpms"] == [{"name": "CPU Fan", "rpm": 1250}]
 
 
+def test_parse_macos_hardware_and_ioreg_gpu():
+    sp_json = json.dumps({
+        "SPHardwareDataType": [
+            {"chip_type": "Apple M3 Pro", "machine_name": "MacBook Pro", "machine_model": "Mac15,6"}
+        ],
+        "SPDisplaysDataType": [
+            {"sppci_model": "Apple M3 Pro", "spdisplays_vram_shared": "18 GB"}
+        ],
+    })
+    specs, gpu_name, vram_gb = wc._parse_macos_hardware_json(sp_json)
+    assert specs["available"] is True
+    assert specs["cpu_name"] == "Apple M3 Pro"
+    assert specs["board_name"] == "MacBook Pro (Mac15,6)"
+    assert gpu_name == "Apple M3 Pro"
+    assert vram_gb == 18.0
+
+    ioreg_sample = """
+    +-o AGXAcceleratorG15S  <class AGXAcceleratorG15S, id 0x100000412>
+      {
+        "PerformanceStatistics" = {"Device Utilization %"=34,"Renderer Utilization %"=29,"In use system memory"=2147483648,"Temperature(C)"=48}
+      }
+    """
+    g = wc._parse_macos_ioreg_gpu(ioreg_sample, cached_name=gpu_name, vram_total_gb=vram_gb)
+    assert g is not None
+    assert g["available"] is True
+    assert g["source"] == "ioreg"
+    assert g["util_pct"] == 34.0
+    assert g["vram_used_gb"] == 2.0
+    assert g["vram_total_gb"] == 18.0
+    assert g["temp_c"] == 48.0
+
+
 def test_http_endpoints_and_sse_stream():
     col = wc.TelemetryCollector(lhm_url=None)
     srv = wc.ThreadingHTTPServer(("127.0.0.1", 0), wc.make_handler(col))

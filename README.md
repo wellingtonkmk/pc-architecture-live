@@ -2,30 +2,37 @@
 
 An interactive visualizer showing how a computer's CPU receives jobs (OS scheduler, system calls, hardware interrupts) and how L1/L2/L3 cache, dual-channel DDR5 RAM, PCIe, GPU, and I/O cards (NVMe SSD, NIC, USB) work together in real time—from high-level block flow down to individual silicon pipeline stages, DRAM timing waveforms, PCIe packet layers, and MSI-X interrupts.
 
-- **Hosted PWA (`https://pc.idihome.net`):** Works on **Windows, Linux, iPhone (Safari), and Android (Chrome)** — *Add to Home Screen* for offline Simulation, Motherboard, all 5 Deep Dive labs, and browser-detected device specs.
-- **Localhost-only live agent (`win11_collector.py` / `pc-architecture-agent.exe`):** Runs on **Windows 10/11** (`pynvml` / `nvidia-smi` / `typeperf` / LHM / HWiNFO64 / PresentMon) and **Linux** (`pynvml` / `nvidia-smi` / `/sys/class/drm` AMD & Intel / `/sys/class/hwmon` temps & fans). **No telemetry ever leaves your PC.**
+- **Hosted PWA (`https://pc.idihome.net`):** Works on **Windows, Linux, macOS, iPhone (Safari), and Android (Chrome)** — *Add to Home Screen* for offline Simulation, Motherboard, all 5 Deep Dive labs, and browser-detected device specs.
+- **Localhost-only live agent (`win11_collector.py` / standalone binaries):** Runs on **Windows 10/11** (`pynvml` / `nvidia-smi` / `typeperf` / LHM / HWiNFO64 / PresentMon), **Linux** (`pynvml` / `nvidia-smi` / `/sys/class/drm` AMD & Intel / `/sys/class/hwmon` temps & fans), and **macOS** (Apple Silicon & Intel via `psutil` + `system_profiler` + `ioreg IOAccelerator`, zero `sudo`). **No telemetry ever leaves your machine.**
 
 ---
 
 ## Quick Start
 
 ### Hosted Web App (`pc.idihome.net`) — Any Device
-Open **`https://pc.idihome.net`** on Windows, Linux, iPhone, or Android:
+Open **`https://pc.idihome.net`** on Windows, Linux, macOS, iPhone, or Android:
 - Without an agent running, the app shows your **real browser-exposed specs** (`This Device (Browser)`) and runs full **Interactive Simulation**, **Motherboard**, and all **5 Deep Dive labs**.
-- On a **Windows 10/11 or Linux PC** running the local agent on `127.0.0.1:8765`, clicking **Connect Local Agent** (or refreshing in Chrome/Edge) streams **that PC's own live metrics** straight over localhost (CORS + Private Network Access enabled — **zero cloud relay**). For Firefox/Safari, click **Open Local Direct (`http://127.0.0.1:8765/`)**.
+- On a **Windows 10/11, Linux, or macOS computer** running the local agent on `127.0.0.1:8765`, clicking **Connect Local Agent** (or refreshing in Chrome/Edge) streams **that machine's own live metrics** straight over localhost (CORS + Private Network Access enabled — **zero cloud relay**). For Firefox/Safari, click **Open Local Direct (`http://127.0.0.1:8765/`)**.
 
-### Windows 10 / 11 Local Agent
-1. **Option 1 (No Python required):** Download `pc-architecture-agent.exe` from **GitHub Releases** (built automatically by `.github/workflows/release-agent.yml` on `v*` tags / manual dispatch) and run it.
-2. **Option 2 (Python):** Double-click `start_visualizer.bat`, or run manually:
-   ```powershell
-   python -m pip install psutil
-   # Optional (recommended for NVIDIA RTX 4060 Ti — <1 ms C-API, zero subprocess spawn):
-   python -m pip install nvidia-ml-py
-   python win11_collector.py
-   ```
-3. Your default browser opens to **`http://127.0.0.1:8765/`** (or keep it running and open **`https://pc.idihome.net`**).
+### Standalone Agent Binaries (No Python Required)
+Built automatically by `.github/workflows/release-agent.yml` on `v*` tag pushes or manual dispatch (**GitHub Releases**):
 
-### Linux Local Agent (Zero Root Required)
+| OS | Binary | How to run |
+|---|---|---|
+| **Windows 10 / 11** | `pc-architecture-agent.exe` | Double-click or run from terminal |
+| **Linux** | `pc-architecture-agent-linux` | `chmod +x pc-architecture-agent-linux && ./pc-architecture-agent-linux` |
+| **macOS** (Apple Silicon / Intel) | `pc-architecture-agent-macos` | `chmod +x pc-architecture-agent-macos && ./pc-architecture-agent-macos` |
+
+### Running from Source (Python)
+**Windows 10 / 11** (or double-click `start_visualizer.bat`):
+```powershell
+python -m pip install psutil
+# Optional (recommended for NVIDIA RTX 4060 Ti — <1 ms C-API, zero subprocess spawn):
+python -m pip install nvidia-ml-py
+python win11_collector.py
+```
+
+**Linux (zero root required):**
 ```bash
 python3 -m pip install psutil
 # Optional for NVIDIA GPUs:
@@ -33,6 +40,13 @@ python3 -m pip install nvidia-ml-py
 python3 win11_collector.py
 ```
 Reads `pynvml`/`nvidia-smi` for NVIDIA, `/sys/class/drm/card*/device/` for AMD/Intel GPUs, and `/sys/class/hwmon` for CPU/NVMe/VRM temps & fans.
+
+**macOS (Apple Silicon & Intel, zero `sudo` required):**
+```bash
+python3 -m pip install psutil
+python3 win11_collector.py
+```
+Reads CPU/RAM/Disk/Net via `psutil`, chip/model via `system_profiler` / `sysctl`, and GPU utilization via `ioreg IOAccelerator`. *(On macOS, per-process Disk I/O and CPU temps are OS-private without `sudo`/privileged tools.)*
 
 **CLI options:**
 ```powershell
