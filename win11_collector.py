@@ -55,8 +55,64 @@ except ImportError:
     sys.exit(1)
 
 BASE_DIR = Path(__file__).resolve().parent
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
+WEB_DIR = RESOURCE_DIR / "web"
 HTML_FILE = BASE_DIR / "pc_architecture_live.html"
 STATIC_ALLOWLIST = {"offline.css"}
+
+WEB_ALLOWED_EXTS = {".html", ".css", ".js", ".svg", ".png", ".webmanifest", ".json"}
+WEB_MIME_MAP = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+}
+
+ALLOWED_EXACT_ORIGINS = {
+    "https://idihome.net",
+    "https://www.idihome.net",
+}
+
+
+def _is_allowed_origin(origin: str | None) -> bool:
+    """Allow strictly idihome.net, *.workers.dev, or local loopback origins."""
+    if not origin:
+        return False
+    orig = origin.strip().rstrip("/")
+    if orig in ALLOWED_EXACT_ORIGINS:
+        return True
+    try:
+        parsed = urllib.parse.urlparse(orig)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme in ("http", "https") and host in ("127.0.0.1", "localhost"):
+            return True
+        if parsed.scheme == "https" and host.endswith(".workers.dev"):
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def _resolve_web_asset(req_path: str) -> Path | None:
+    """Safely map an HTTP path to a file inside web/, preventing path traversal."""
+    if not WEB_DIR.is_dir():
+        return None
+    rel = req_path.split("?", 1)[0].lstrip("/")
+    if not rel or rel == "pc_architecture_live.html":
+        rel = "index.html"
+    if ".." in Path(rel).parts:
+        return None
+    candidate = (WEB_DIR / rel).resolve()
+    try:
+        candidate.relative_to(WEB_DIR.resolve())
+    except ValueError:
+        return None
+    if candidate.suffix.lower() not in WEB_ALLOWED_EXTS or not candidate.is_file():
+        return None
+    return candidate
 
 NVIDIA_RICH_FIELDS = (
     "name",
@@ -1225,6 +1281,158 @@ class PresentMonReader:
                     pass
 
 
+def _read_text_safe(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def _detect_linux_specs() -> dict:
+    """Read basic Linux CPU, board, and block-device metadata without root."""
+    cpu_name = None
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.lower().startswith("model name") and ":" in line:
+                cpu_name = line.split(":", 1)[1].strip() or None
+                break
+    except OSError:
+        pass
+
+    vendor = _read_text_safe(Path("/sys/class/dmi/id/board_vendor"))
+    board = _read_text_safe(Path("/sys/class/dmi/id/board_name"))
+    board_name = " ".join(p for p in (vendor, board) if p and p.lower() != "default string").strip() or None
+
+    disks = []
+    block_dir = Path("/sys/block")
+    if block_dir.is_dir():
+        for dev in sorted(block_dir.iterdir()):
+            name = dev.name
+            if not (name.startswith("nvme") or name.startswith("sd")):
+                continue
+            model = _read_text_safe(dev / "device" / "model") or name
+            sz_raw = _read_text_safe(dev / "size")
+            sz_gb = None
+            if sz_raw.isdigit():
+                sz_gb = round((int(sz_raw) * 512) / (1024**3), 0)
+            disks.append(
+                {
+                    "name": model[:40],
+                    "bus": "NVMe" if name.startswith("nvme") else "SATA",
+                    "media": "SSD" if name.startswith("nvme") else "Disk",
+                    "gb": sz_gb,
+                }
+            )
+
+    return {
+        "available": bool(cpu_name or board_name or disks),
+        "cpu_name": cpu_name,
+        "board_name": board_name,
+        "ram_sticks": [],
+        "ram_speed_mts": None,
+        "ram_channel_mode": None,
+        "disks": disks[:6],
+    }
+
+
+def _read_linux_drm_gpu(drm_root: Path = Path("/sys/class/drm")) -> dict | None:
+    """Read AMD/Intel Linux GPU telemetry from sysfs without root or external binaries."""
+    if not drm_root.is_dir():
+        return None
+    gpus: list[dict] = []
+    for card in sorted(drm_root.glob("card[0-9]*")):
+        dev = card / "device"
+        if not dev.is_dir():
+            continue
+        busy_raw = _read_text_safe(dev / "gpu_busy_percent")
+        vram_used_raw = _read_text_safe(dev / "mem_info_vram_used")
+        vram_total_raw = _read_text_safe(dev / "mem_info_vram_total")
+        if not busy_raw and not vram_total_raw:
+            continue
+        uevent = _read_text_safe(dev / "uevent")
+        driver = "Linux GPU"
+        for ln in uevent.splitlines():
+            if ln.startswith("DRIVER="):
+                driver = ln.split("=", 1)[1].strip() or driver
+                break
+        busy = _parse_num(busy_raw) or 0.0
+        v_used = _parse_num(vram_used_raw)
+        v_total = _parse_num(vram_total_raw)
+        g = _empty_gpu_dict(name=f"{driver.upper()} GPU ({card.name})", source="linux-drm")
+        g.update(
+            {
+                "available": True,
+                "util_pct": max(0.0, min(100.0, busy)),
+                "vram_used_gb": round(v_used / (1024**3), 2) if v_used is not None else None,
+                "vram_total_gb": round(v_total / (1024**3), 2) if v_total is not None else None,
+            }
+        )
+        gpus.append(g)
+    return _pick_primary_gpu(gpus)
+
+
+def _read_linux_hwmon(hwmon_root: Path = Path("/sys/class/hwmon")) -> dict | None:
+    """Read CPU/NVMe/motherboard temps and fan RPMs from Linux /sys/class/hwmon."""
+    if not hwmon_root.is_dir():
+        return None
+    cpu_temp = vrm_temp = mobo_temp = None
+    fans: list[dict] = []
+    ssds: list[dict] = []
+
+    for hm in sorted(hwmon_root.glob("hwmon*")):
+        chip = _read_text_safe(hm / "name").lower()
+        if not chip:
+            continue
+        for tf in sorted(hm.glob("temp*_input")):
+            raw = _read_text_safe(tf)
+            if not raw.isdigit():
+                continue
+            deg = int(raw) / 1000.0
+            if not (0 < deg < 130):
+                continue
+            lbl_file = tf.with_name(tf.name.replace("_input", "_label"))
+            lbl = _read_text_safe(lbl_file).lower()
+            if any(k in chip for k in ("coretemp", "k10temp", "zenpower", "cpu_thermal")):
+                if any(k in lbl for k in ("package", "tctl", "tdie")) or cpu_temp is None or deg > cpu_temp:
+                    cpu_temp = round(deg, 1)
+            elif "nvme" in chip:
+                if "composite" in lbl or not ssds:
+                    ssds.append({"name": chip.upper(), "temp_c": round(deg, 1)})
+            elif any(k in chip for k in ("nct", "it87", "f718", "acpitz", "asus")):
+                if any(k in lbl for k in ("vrm", "mos", "vr ")):
+                    vrm_temp = round(deg, 1) if vrm_temp is None or deg > vrm_temp else vrm_temp
+                elif mobo_temp is None:
+                    mobo_temp = round(deg, 1)
+
+        for ff in sorted(hm.glob("fan*_input")):
+            raw = _read_text_safe(ff)
+            if not raw.isdigit():
+                continue
+            rpm = int(raw)
+            if rpm <= 0:
+                continue
+            lbl_file = ff.with_name(ff.name.replace("_input", "_label"))
+            lbl = _read_text_safe(lbl_file) or f"{chip} {ff.stem}"
+            fans.append({"name": lbl[:24], "rpm": rpm})
+
+    ssd_temps = ssds[:4]
+    has_any = any(x is not None for x in (cpu_temp, vrm_temp, mobo_temp)) or bool(fans) or bool(ssd_temps)
+    if not has_any:
+        return None
+    return {
+        "available": True,
+        "source": "hwmon",
+        "cpu_temp_c": cpu_temp,
+        "cpu_power_w": None,
+        "vrm_temp_c": vrm_temp,
+        "motherboard_temp_c": mobo_temp,
+        "fan_rpms": fans[:4],
+        "ssd_temp_c": ssd_temps[0]["temp_c"] if ssd_temps else None,
+        "ssd_temps": ssd_temps,
+        "ram_temp_c": None,
+    }
+
+
 class TelemetryCollector:
     def __init__(
         self,
@@ -1295,15 +1503,19 @@ class TelemetryCollector:
             t.start()
 
     def _specs_once(self) -> None:
-        if sys.platform != "win32":
+        if sys.platform == "win32":
+            specs = _detect_windows_specs()
+        elif sys.platform.startswith("linux"):
+            specs = _detect_linux_specs()
+        else:
             return
-        specs = _detect_windows_specs()
         with self._lock:
             self._specs = specs
 
     def _sensors_loop(self) -> None:
-        # Poll LibreHardwareMonitor (localhost only) or HWiNFO64 CSV without elevation
-        if not self._lhm_url and not self._hwinfo_csv:
+        # Poll LibreHardwareMonitor (localhost only), HWiNFO64 CSV, or Linux /sys/class/hwmon
+        is_linux = sys.platform.startswith("linux")
+        if not self._lhm_url and not self._hwinfo_csv and not is_linux:
             return
         # Short initial delay so HTTP server comes up instantly
         self._stop.wait(0.4)
@@ -1323,6 +1535,9 @@ class TelemetryCollector:
                     # Back off so absent LHM adds zero network churn
                     lhm_backoff = time.monotonic() + 15.0
                     interval = 4.0
+            if data is None and is_linux:
+                data = _read_linux_hwmon()
+                interval = 2.0
 
             with self._lock:
                 self._sensors = data if data is not None else _empty_sensors_dict()
@@ -1384,6 +1599,9 @@ class TelemetryCollector:
             elif sys.platform == "win32":
                 data = _read_windows_gpu_counters(self._cached_gpu_name)
                 interval = 2.5
+            elif sys.platform.startswith("linux"):
+                data = _read_linux_drm_gpu()
+                interval = 1.5
 
             if data is not None:
                 with self._lock:
@@ -1577,34 +1795,41 @@ def make_handler(collector: TelemetryCollector):
         def log_message(self, format: str, *args) -> None:
             return
 
-        def _send_bytes(self, code: int, body: bytes, content_type: str) -> None:
+        def _write_cors_headers(self) -> None:
+            origin = self.headers.get("Origin")
+            if _is_allowed_origin(origin):
+                self.send_header("Access-Control-Allow-Origin", origin.strip().rstrip("/"))
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+
+        def _send_bytes(self, code: int, body: bytes, content_type: str, cors: bool = False) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if cors:
+                self._write_cors_headers()
             self.end_headers()
             self.wfile.write(body)
 
+        def do_OPTIONS(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path.startswith("/api/"):
+                self.send_response(204)
+                self._write_cors_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
+
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
-            if path in ("/", "/index.html", "/pc_architecture_live.html"):
-                if not HTML_FILE.exists():
-                    self._send_bytes(404, b"pc_architecture_live.html not found next to win11_collector.py", "text/plain; charset=utf-8")
-                    return
-                ctype = mimetypes.guess_type(str(HTML_FILE))[0] or "text/html"
-                self._send_bytes(200, HTML_FILE.read_bytes(), f"{ctype}; charset=utf-8")
-                return
-
-            if path.startswith("/") and path[1:] in STATIC_ALLOWLIST:
-                asset = BASE_DIR / path[1:]
-                if asset.is_file():
-                    ctype = mimetypes.guess_type(str(asset))[0] or "text/css"
-                    self._send_bytes(200, asset.read_bytes(), f"{ctype}; charset=utf-8")
-                    return
 
             if path == "/api/metrics":
                 payload = json.dumps(collector.snapshot()).encode("utf-8")
-                self._send_bytes(200, payload, "application/json; charset=utf-8")
+                self._send_bytes(200, payload, "application/json; charset=utf-8", cors=True)
                 return
 
             if path == "/api/stream":
@@ -1614,6 +1839,7 @@ def make_handler(collector: TelemetryCollector):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.send_header("X-Accel-Buffering", "no")
+                self._write_cors_headers()
                 self.end_headers()
                 try:
                     while not collector._stop.is_set():
@@ -1633,13 +1859,34 @@ def make_handler(collector: TelemetryCollector):
                     s_src = collector._sensors.get("source")
                 health = {
                     "ok": True,
+                    "platform": sys.platform,
                     "is_admin": collector.is_admin,
                     "sensors_available": s_avail,
                     "sensors_source": s_src,
                     "presentmon_status": collector._presentmon.status,
                 }
-                self._send_bytes(200, json.dumps(health).encode("utf-8"), "application/json; charset=utf-8")
+                self._send_bytes(200, json.dumps(health).encode("utf-8"), "application/json; charset=utf-8", cors=True)
                 return
+
+            # Prefer modular PWA assets under web/ (bundled via PyInstaller --add-data)
+            web_asset = _resolve_web_asset(path)
+            if web_asset is not None:
+                ctype = WEB_MIME_MAP.get(web_asset.suffix.lower()) or mimetypes.guess_type(str(web_asset))[0] or "application/octet-stream"
+                self._send_bytes(200, web_asset.read_bytes(), ctype)
+                return
+
+            # Legacy fallback to single-file HTML / offline.css
+            if path in ("/", "/index.html", "/pc_architecture_live.html") and HTML_FILE.exists():
+                ctype = mimetypes.guess_type(str(HTML_FILE))[0] or "text/html"
+                self._send_bytes(200, HTML_FILE.read_bytes(), f"{ctype}; charset=utf-8")
+                return
+
+            if path.startswith("/") and path[1:] in STATIC_ALLOWLIST:
+                asset = BASE_DIR / path[1:]
+                if asset.is_file():
+                    ctype = mimetypes.guess_type(str(asset))[0] or "text/css"
+                    self._send_bytes(200, asset.read_bytes(), f"{ctype}; charset=utf-8")
+                    return
 
             self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
 

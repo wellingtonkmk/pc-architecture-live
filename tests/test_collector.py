@@ -334,6 +334,69 @@ def test_parse_dpc_isr_and_presentmon():
     assert pm.latest()["fps"] is None
 
 
+def test_cors_origin_allowlist():
+    assert wc._is_allowed_origin("https://idihome.net") is True
+    assert wc._is_allowed_origin("https://www.idihome.net") is True
+    assert wc._is_allowed_origin("http://127.0.0.1:8765") is True
+    assert wc._is_allowed_origin("http://localhost:3000") is True
+    assert wc._is_allowed_origin("https://pc-arch.skwkks.workers.dev") is True
+    assert wc._is_allowed_origin("https://evil.example.com") is False
+    assert wc._is_allowed_origin("http://idihome.net.evil.com") is False
+
+
+def test_resolve_web_asset_blocks_traversal():
+    assert wc._resolve_web_asset("/") is not None
+    assert wc._resolve_web_asset("/src/main.js") is not None
+    assert wc._resolve_web_asset("/manifest.webmanifest") is not None
+    assert wc._resolve_web_asset("/../win11_collector.py") is None
+    assert wc._resolve_web_asset("/src/../../README.md") is None
+
+
+def test_linux_drm_gpu_and_hwmon(tmp_path):
+    # Mock /sys/class/drm/card0/device
+    dev = tmp_path / "drm" / "card0" / "device"
+    dev.mkdir(parents=True)
+    (dev / "gpu_busy_percent").write_text("42\n")
+    (dev / "mem_info_vram_used").write_text(str(3 * 1024**3))
+    (dev / "mem_info_vram_total").write_text(str(8 * 1024**3))
+    (dev / "uevent").write_text("DRIVER=amdgpu\nPCI_CLASS=30000\n")
+    g = wc._read_linux_drm_gpu(tmp_path / "drm")
+    assert g is not None
+    assert g["source"] == "linux-drm"
+    assert g["util_pct"] == 42.0
+    assert g["vram_used_gb"] == 3.0
+    assert g["vram_total_gb"] == 8.0
+
+    # Mock /sys/class/hwmon
+    h0 = tmp_path / "hwmon" / "hwmon0"
+    h0.mkdir(parents=True)
+    (h0 / "name").write_text("k10temp\n")
+    (h0 / "temp1_label").write_text("Tctl\n")
+    (h0 / "temp1_input").write_text("58500\n")
+
+    h1 = tmp_path / "hwmon" / "hwmon1"
+    h1.mkdir(parents=True)
+    (h1 / "name").write_text("nvme\n")
+    (h1 / "temp1_label").write_text("Composite\n")
+    (h1 / "temp1_input").write_text("41000\n")
+
+    h2 = tmp_path / "hwmon" / "hwmon2"
+    h2.mkdir(parents=True)
+    (h2 / "name").write_text("nct6798\n")
+    (h2 / "temp1_label").write_text("VRM\n")
+    (h2 / "temp1_input").write_text("51000\n")
+    (h2 / "fan1_label").write_text("CPU Fan\n")
+    (h2 / "fan1_input").write_text("1250\n")
+
+    sn = wc._read_linux_hwmon(tmp_path / "hwmon")
+    assert sn is not None
+    assert sn["source"] == "hwmon"
+    assert sn["cpu_temp_c"] == 58.5
+    assert sn["ssd_temp_c"] == 41.0
+    assert sn["vrm_temp_c"] == 51.0
+    assert sn["fan_rpms"] == [{"name": "CPU Fan", "rpm": 1250}]
+
+
 def test_http_endpoints_and_sse_stream():
     col = wc.TelemetryCollector(lhm_url=None)
     srv = wc.ThreadingHTTPServer(("127.0.0.1", 0), wc.make_handler(col))
@@ -345,8 +408,24 @@ def test_http_endpoints_and_sse_stream():
         html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read().decode()
         assert "Live PC Architecture Flow" in html
 
-        css = urllib.request.urlopen(f"http://127.0.0.1:{port}/offline.css", timeout=2).read().decode()
-        assert ".board-grid" in css or ".hidden" in css
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/src/main.js", timeout=2) as js_resp:
+            assert "javascript" in js_resp.headers.get("Content-Type", "")
+            assert "initLiveBridge" in js_resp.read().decode()
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest", timeout=2) as mf_resp:
+            mf = json.loads(mf_resp.read().decode())
+            assert mf["short_name"] == "PC Arch Live"
+
+        # Verify CORS + Private Network Access preflight for https://idihome.net
+        opt_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/metrics",
+            method="OPTIONS",
+            headers={"Origin": "https://idihome.net", "Access-Control-Request-Private-Network": "true"},
+        )
+        with urllib.request.urlopen(opt_req, timeout=2) as opt_resp:
+            assert opt_resp.status == 204
+            assert opt_resp.headers.get("Access-Control-Allow-Origin") == "https://idihome.net"
+            assert opt_resp.headers.get("Access-Control-Allow-Private-Network") == "true"
 
         health = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2).read().decode())
         assert health["ok"] is True
@@ -354,10 +433,13 @@ def test_http_endpoints_and_sse_stream():
         assert "sensors_available" in health
         assert health["presentmon_status"] == "disabled"
 
-        snap = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/metrics", timeout=2).read().decode())
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/metrics", headers={"Origin": "https://idihome.net"})
+        with urllib.request.urlopen(req, timeout=2) as mresp:
+            assert mresp.headers.get("Access-Control-Allow-Origin") == "https://idihome.net"
+            snap = json.loads(mresp.read().decode())
         assert "specs" in snap
         assert "access" in snap and "is_admin" in snap["access"]
-        assert "sensors" in snap and snap["sensors"]["available"] is False
+        assert "sensors" in snap
         assert "etw" in snap and snap["etw"]["presentmon_status"] == "disabled"
         assert snap["access"]["proc_total"] == 2
         assert snap["cpu"]["core_count"] == 4

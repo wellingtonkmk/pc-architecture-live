@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PC Arch Live" />
+  <meta name="description" content="Interactive CPU, Dual-Channel DDR5, PCIe, GPU, DMA & IRQ architecture visualizer with localhost-only Windows 10/11 & Linux telemetry." />
+  <title>Live PC Architecture Flow</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js" onerror="window.__twFailed=true;var l=document.createElement('link');l.rel='stylesheet';l.href='/styles/offline.css';document.head.appendChild(l);"></script>
+  <link rel="stylesheet" href="/styles/app.css" />
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
+  <div class="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- Header -->
+    <header class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-lg sm:text-xl font-semibold tracking-tight text-[var(--foreground)]">
+            Live PC Architecture Flow
+          </h1>
+          <span id="source-badge" class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] flex items-center gap-1.5">
+            <span id="source-dot" class="w-1.5 h-1.5 rounded-full bg-[var(--muted-foreground)] hidden"></span>
+            <span id="source-text">Interactive Simulation</span>
+          </span>
+          <span id="admin-badge" class="hidden text-xs font-mono px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]" title="Collector privilege level">Standard</span>
+          <span id="sensor-badge" class="hidden text-xs font-mono px-2 py-0.5 rounded-full border border-[var(--chart-2)] bg-[var(--card)] text-[var(--chart-2)]" title="External hardware sensor bridge">LHM</span>
+        </div>
+        <p class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1 max-w-2xl">
+          Watch how jobs enter your CPU, hit L3 cache or RAM, drive the graphics card over PCIe, and talk to I/O cards using DMA and interrupts.
+        </p>
+      </div>
+
+      <!-- Playback controls -->
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <button id="btn-connect" class="hidden px-2.5 py-1.5 rounded-md font-medium border border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] hover:opacity-90 cursor-pointer" type="button" title="Connect this PC's localhost agent (Windows 10/11 or Linux)">
+          Connect Local Agent
+        </button>
+        <button id="btn-source" class="hidden px-2.5 py-1.5 rounded-md font-medium border border-[var(--success)] bg-[var(--card)] text-[var(--success)] cursor-pointer" type="button" title="Switch between live Windows 11 telemetry and interactive simulation">
+          Source: Live PC
+        </button>
+        <button id="btn-play" class="px-3 py-1.5 rounded-md font-medium border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer flex items-center gap-1.5" type="button">
+          <span id="play-icon">❚❚</span>
+          <span id="play-label">Pause</span>
+        </button>
+        <button id="btn-step" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-40" type="button" title="Advance simulation one tick while paused">
+          Step
+        </button>
+        <label class="flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]">
+          <span>Speed</span>
+          <input id="speed-slider" type="range" min="0.3" max="2.4" step="0.1" value="1.0" class="w-16 sm:w-20 accent-[var(--primary)] cursor-pointer" />
+          <span id="speed-val" class="font-mono tabular-nums text-[var(--foreground)] w-8 text-right">1.0x</span>
+        </label>
+        <button id="btn-auto" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] cursor-pointer" type="button">
+          Auto: ON
+        </button>
+        <button id="btn-layout" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] cursor-pointer" type="button" title="Cycle view: Diagram → Motherboard → Deep Dive (Silicon & Bus Protocol Labs)">
+          Layout: Diagram
+        </button>
+        <button id="btn-view" class="px-2.5 py-1.5 rounded-md font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] cursor-pointer" type="button">
+          Mode: Guided
+        </button>
+        <button id="btn-reset" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer" type="button">
+          Reset
+        </button>
+      </div>
+    </header>
+
+    <!-- Workload launcher strip -->
+    <section aria-label="Trigger workloads" class="flex flex-wrap items-center justify-between gap-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2.5">
+      <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <span class="text-xs font-medium text-[var(--muted-foreground)] shrink-0 mr-1">Trigger job:</span>
+        <button data-workload="game" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-draw"></span>Game Frame</button>
+        <button data-workload="load" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-dma"></span>Load File (SSD)</button>
+        <button data-workload="network" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-irq"></span>Net Packet</button>
+        <button data-workload="save" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-mem"></span>Save File</button>
+        <button data-workload="input" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-irq"></span>Key / Mouse</button>
+        <button data-workload="compute" class="shrink-0 text-xs px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer flex items-center gap-1.5" type="button"><span class="w-2 h-2 rounded-full dot-job"></span>Compile Task</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--muted-foreground)] min-w-0">
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-job"></span>JOB</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-mem"></span>MEM</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-draw"></span>GPU</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-dma"></span>DMA</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full dot-irq"></span>IRQ</span>
+        <button id="btn-walkthrough" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] cursor-pointer font-medium">Walkthrough</button>
+        <button id="btn-record" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--error)] text-[var(--foreground)] cursor-pointer font-medium">● Record</button>
+      </div>
+    </section>
+
+    <!-- Guided Cross-View Walkthrough Bar -->
+    <section id="walkthrough-bar" class="hidden bg-[var(--card)] border border-[var(--primary)] rounded-lg px-3 py-2.5 space-y-2 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-semibold text-[var(--primary)] mr-1">Trace One Event:</span>
+          <button type="button" data-wt="texture" class="mobo-filter is-active px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">Load Game Texture</button>
+          <button type="button" data-wt="packet" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">Receive Net Packet</button>
+          <button type="button" data-wt="mouse" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer">Mouse Click IRQ</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="wt-prev" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] cursor-pointer">Prev</button>
+          <span id="wt-counter" class="font-mono tabular-nums text-[var(--muted-foreground)] px-1">1 / 5</span>
+          <button id="wt-next" type="button" class="px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">Next</button>
+          <button id="wt-close" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Close</button>
+        </div>
+      </div>
+      <div id="wt-text" class="text-[var(--foreground)] leading-relaxed"></div>
+    </section>
+
+    <!-- Record & Replay Timeline Bar -->
+    <section id="replay-bar" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="replay-dot" class="w-2 h-2 rounded-full bg-[var(--error)]"></span>
+        <span id="replay-status" class="font-mono tabular-nums font-medium">Recording 0s</span>
+      </div>
+      <div class="flex-1 min-w-[160px] flex items-center gap-2">
+        <input id="replay-scrubber" type="range" min="0" max="0" value="0" class="w-full accent-[var(--primary)] cursor-pointer" disabled />
+        <span id="replay-pos" class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">0 / 0</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+        <button id="btn-export-json" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] cursor-pointer">Export JSON</button>
+        <button id="btn-export-csv" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] cursor-pointer">Export CSV</button>
+        <button id="btn-replay-close" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Clear</button>
+      </div>
+    </section>
+
+    <!-- Main workspace -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+
+      <!-- Left: Schematic Board -->
+      <div class="xl:col-span-9 min-w-0 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-5 overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
+          <span class="text-[var(--muted-foreground)]">
+            Click any hardware block (or live process pill) to inspect details and highlight buses.
+          </span>
+          <span id="bus-hint" class="font-mono text-[var(--muted-foreground)]">
+            Paths: DDR5 · PCIe x16 · DMA · IRQ
+          </span>
+        </div>
+
+        <div id="board-stage" class="relative py-1">
+          <canvas id="bus-canvas" class="absolute inset-0 w-full h-full pointer-events-none" style="z-index: 1;"></canvas>
+
+          <div class="board-grid">
+
+            <!-- 1. OS Scheduler / Top Processes -->
+            <div id="node-scheduler" data-node="scheduler" class="hw-card pos-scheduler rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between min-w-0">
+              <div class="flex items-center justify-between gap-2 mb-1.5">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--primary)]">OS</span>
+                  <h2 class="text-sm font-semibold truncate">OS Scheduler &amp; Job Queue</h2>
+                </div>
+                <span id="stat-queue" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">0 queued</span>
+              </div>
+              <p id="scheduler-desc" class="text-xs text-[var(--muted-foreground)] mb-2">
+                Decides which app thread or system call runs next on an open CPU core.
+              </p>
+              <div id="job-queue-list" class="flex flex-wrap gap-1.5 min-h-[28px] items-center">
+                <span class="text-xs text-[var(--muted-foreground)] italic">Idle — waiting for next job…</span>
+              </div>
+            </div>
+
+            <!-- Live Pipeline Summary -->
+            <div id="node-pipeline" class="pos-stats rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 flex flex-col justify-between min-w-0">
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <h2 class="text-sm font-semibold">Live System Activity</h2>
+                <span id="stat-completed" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]">0 done</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 text-center mb-2">
+                <div class="rounded border border-[var(--border)] bg-[var(--card)] py-1.5 px-1">
+                  <div class="text-xs text-[var(--muted-foreground)]">CPU</div>
+                  <div id="kpi-cpu" class="text-sm font-mono font-semibold tabular-nums">0%</div>
+                </div>
+                <div class="rounded border border-[var(--border)] bg-[var(--card)] py-1.5 px-1">
+                  <div class="text-xs text-[var(--muted-foreground)]">RAM</div>
+                  <div id="kpi-ram" class="text-sm font-mono font-semibold tabular-nums">38%</div>
+                </div>
+                <div class="rounded border border-[var(--border)] bg-[var(--card)] py-1.5 px-1">
+                  <div class="text-xs text-[var(--muted-foreground)]">GPU</div>
+                  <div id="kpi-gpu" class="text-sm font-mono font-semibold tabular-nums">0%</div>
+                </div>
+              </div>
+              <div id="active-jobs-strip" class="space-y-1 text-xs min-h-[20px]">
+                <div class="text-[var(--muted-foreground)]">No multi-stage jobs in flight.</div>
+              </div>
+            </div>
+
+            <!-- 2. CPU Package -->
+            <div id="node-cpu" data-node="cpu" class="hw-card pos-cpu rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 cursor-pointer flex flex-col gap-2.5 min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--primary)]">CPU</span>
+                  <h2 id="cpu-title" class="text-sm font-semibold">Processor (4 Cores)</h2>
+                </div>
+                <div class="flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--muted-foreground)]">
+                  <span id="stat-ipc">IPC 0.0</span>
+                  <span>·</span>
+                  <span id="stat-irqs">0 IRQs</span>
+                </div>
+              </div>
+
+              <div id="cpu-cores" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+              <canvas id="spark-cpu" class="spark-canvas" aria-label="CPU utilization history"></canvas>
+              <div id="cpu-sensor-strip" class="hidden text-xs font-mono text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1"></div>
+
+              <div id="node-cache" data-node="cache" class="hw-card rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs cursor-pointer">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="font-mono font-semibold text-[var(--chart-2)]">L1/L2/L3 Cache</span>
+                  <span class="text-[var(--muted-foreground)] hidden sm:inline">On-chip memory</span>
+                </div>
+                <div class="flex items-center gap-2 font-mono tabular-nums">
+                  <span id="cache-hit" class="text-[var(--success)]">0 hit</span>
+                  <span class="text-[var(--muted-foreground)]">/</span>
+                  <span id="cache-miss" class="text-[var(--warning)]">0 miss</span>
+                  <span id="cache-rate" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">—</span>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>Memory Controller (IMC) → DDR5</span>
+                <span class="font-mono">PCIe Root ↓</span>
+              </div>
+            </div>
+
+            <!-- 3. RAM -->
+            <div id="node-ram" data-node="ram" class="hw-card pos-ram rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 cursor-pointer flex flex-col gap-2 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-2)]">RAM</span>
+                  <h2 class="text-sm font-semibold truncate">System Memory</h2>
+                </div>
+                <span id="stat-ram-gb" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">6.1 / 16 GB</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-[var(--card)] overflow-hidden border border-[var(--border)]">
+                <div id="ram-bar" class="h-full transition-all duration-200" style="width: 38%; background: var(--chart-2);"></div>
+              </div>
+              <div id="ram-grid" class="grid grid-cols-6 gap-1.5"></div>
+              <canvas id="spark-ram" class="spark-canvas mt-auto" aria-label="RAM utilization history"></canvas>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+                <span>Direct DMA target</span>
+                <span id="stat-ram-ops" class="font-mono tabular-nums">0 R / 0 W</span>
+              </div>
+            </div>
+
+            <!-- PCIe Root Complex / System Bus -->
+            <div id="node-bridge" data-node="bridge" class="hw-card pos-bridge rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2 cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 font-medium">
+                <span class="w-2 h-2 rounded-full dot-job"></span>
+                <span>Motherboard System Bus &amp; PCIe Switch</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-3 font-mono text-[var(--muted-foreground)]">
+                <span id="bus-pcie16">PCIe x16 → GPU</span>
+                <span>PCIe x4 → NVMe</span>
+                <span>DMA ↔ RAM Bypass</span>
+                <span>IRQ → CPU</span>
+              </div>
+            </div>
+
+            <!-- 4. GPU -->
+            <div id="node-gpu" data-node="gpu" class="hw-card pos-gpu rounded-lg border border-[var(--border)] bg-[var(--background)] p-3.5 cursor-pointer flex flex-col gap-2 min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-3)] shrink-0">GPU</span>
+                  <h2 id="gpu-title" class="text-sm font-semibold leading-tight">Graphics Card (PCIe x16)</h2>
+                </div>
+                <span id="stat-fps" class="text-xs font-mono tabular-nums text-[var(--foreground)] shrink-0">0 frames</span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-stretch">
+                <div class="sm:col-span-6 rounded-md border border-[var(--border)] bg-[var(--card)] p-2 flex flex-col justify-between">
+                  <div class="flex items-center justify-between text-xs mb-1.5">
+                    <span class="text-[var(--muted-foreground)]">Shader Cores</span>
+                    <span id="stat-gpu-load" class="font-mono tabular-nums">0%</span>
+                  </div>
+                  <div id="shader-grid" class="grid grid-cols-6 gap-1"></div>
+                  <div class="flex items-center justify-between text-xs mt-2 text-[var(--muted-foreground)]">
+                    <span id="vram-label">VRAM</span>
+                    <span id="stat-vram" class="font-mono tabular-nums">2.4 / 8 GB</span>
+                  </div>
+                  <div class="w-full h-1.5 rounded-full bg-[var(--background)] overflow-hidden mt-1 border border-[var(--border)]">
+                    <div id="vram-bar" class="h-full transition-all duration-200" style="width: 30%; background: var(--chart-3);"></div>
+                  </div>
+                </div>
+                <div class="sm:col-span-6 rounded-md border border-[var(--border)] bg-[var(--card)] p-2 flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="text-[var(--muted-foreground)]">Display Out</span>
+                    <span id="display-status" class="font-mono text-[var(--muted-foreground)]">VSYNC</span>
+                  </div>
+                  <div class="w-full h-[88px] rounded border border-[var(--border)] overflow-hidden bg-[var(--background)]">
+                    <canvas id="gpu-display" class="w-full h-full block"></canvas>
+                  </div>
+                </div>
+              </div>
+
+              <canvas id="spark-gpu" class="spark-canvas" aria-label="GPU utilization history"></canvas>
+              <div id="gpu-meta-strip" class="text-xs text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 font-mono">
+                <span>Receives draw calls from CPU + textures from RAM</span>
+              </div>
+            </div>
+
+            <!-- 5. I/O Expansion Cards -->
+            <div class="pos-io grid grid-cols-1 sm:grid-cols-3 gap-3 min-w-0">
+
+              <!-- NVMe SSD -->
+              <div id="node-nvme" data-node="nvme" class="hw-card rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between gap-2 min-w-0">
+                <div>
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--success)]">NVMe</span>
+                    <span id="state-nvme" class="text-xs font-mono text-[var(--muted-foreground)]">IDLE</span>
+                  </div>
+                  <h3 class="text-sm font-semibold">SSD Storage</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">PCIe x4 · DMA straight to/from RAM.</p>
+                  <select id="disk-select" class="hidden mt-1.5 w-full text-xs font-mono rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] px-1.5 py-1" aria-label="Select disk"></select>
+                </div>
+                <canvas id="spark-disk" class="spark-canvas" aria-label="Disk throughput history"></canvas>
+                <div class="pt-1.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums">
+                  <span id="nvme-metric-label" class="text-[var(--muted-foreground)]">I/O ops</span>
+                  <span id="stat-nvme" class="shrink-0">0 ops</span>
+                </div>
+              </div>
+
+              <!-- Network Card (NIC) -->
+              <div id="node-nic" data-node="nic" class="hw-card rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between gap-2 min-w-0">
+                <div>
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--chart-2)]">NIC</span>
+                    <span id="state-nic" class="text-xs font-mono text-[var(--muted-foreground)]">IDLE</span>
+                  </div>
+                  <h3 class="text-sm font-semibold">Network Card</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">DMAs packets to RAM, then fires IRQ.</p>
+                  <select id="nic-select" class="hidden mt-1.5 w-full text-xs font-mono rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] px-1.5 py-1" aria-label="Select network interface"></select>
+                </div>
+                <canvas id="spark-net" class="spark-canvas" aria-label="Network throughput history"></canvas>
+                <div class="pt-1.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums">
+                  <span id="nic-metric-label" class="text-[var(--muted-foreground)]">Packets</span>
+                  <span id="stat-nic" class="shrink-0">0 pkt</span>
+                </div>
+              </div>
+
+              <!-- USB / Audio / HID -->
+              <div id="node-usb" data-node="usb" class="hw-card rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 cursor-pointer flex flex-col justify-between gap-2 min-w-0">
+                <div>
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--warning)]">USB</span>
+                    <span id="state-usb" class="text-xs font-mono text-[var(--muted-foreground)]">READY</span>
+                  </div>
+                  <h3 class="text-sm font-semibold">USB &amp; Input I/O</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Mouse, keyboard &amp; audio send priority IRQs.</p>
+                </div>
+                <canvas id="spark-irq" class="spark-canvas" aria-label="Interrupt rate history"></canvas>
+                <div class="pt-1.5 border-t border-[var(--border)] flex items-center justify-between text-xs font-mono tabular-nums">
+                  <span id="usb-metric-label" class="text-[var(--muted-foreground)]">Events</span>
+                  <span id="stat-usb">0 evt</span>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+
+        <!-- ATX Motherboard Layout Mode (hidden by default) -->
+        <div id="mobo-view" class="hidden space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter motherboard buses">
+              <span class="text-[var(--muted-foreground)] mr-0.5">Highlight bus:</span>
+              <button type="button" data-bus-filter="all" class="mobo-filter is-active px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">All</button>
+              <button type="button" data-bus-filter="ddr" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">DDR5 Dual-Ch</button>
+              <button type="button" data-bus-filter="cpu_pcie" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">CPU PCIe</button>
+              <button type="button" data-bus-filter="dmi" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">DMI ↔ PCH</button>
+              <button type="button" data-bus-filter="dma" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">DMA Path</button>
+              <button type="button" data-bus-filter="irq" class="mobo-filter px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer">IRQ Lines</button>
+            </div>
+            <span id="mobo-lane-readout" class="font-mono text-[var(--muted-foreground)]">GPU Slot: PCIe x16 · Dual-Ch DDR5</span>
+          </div>
+
+          <div class="mobo-scroll-wrap rounded-xl border border-[var(--border)] bg-[var(--background)]">
+          <div id="mobo-stage" class="mobo-aspect mobo-stage-inner overflow-hidden">
+            <svg id="mobo-svg" viewBox="0 0 1000 660" class="w-full h-full block" role="img" aria-label="Interactive ATX Motherboard bus-level layout">
+              <defs>
+                <pattern id="pcb-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                  <path d="M 24 0 L 0 0 0 24" fill="none" stroke="var(--border)" stroke-width="0.6" opacity="0.35" />
+                </pattern>
+              </defs>
+
+              <!-- ATX PCB Base + subtle silkscreen grid -->
+              <rect x="14" y="14" width="972" height="632" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="2" />
+              <rect x="20" y="20" width="960" height="620" rx="11" fill="url(#pcb-grid)" />
+              <text id="mobo-board-label" x="946" y="42" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">ATX PCB · BUS-LEVEL SCHEMATIC</text>
+
+              <!-- Corner & Mid Mounting Standoffs -->
+              <g fill="var(--background)" stroke="var(--border)" stroke-width="2">
+                <circle cx="34" cy="34" r="7" /><circle cx="500" cy="34" r="7" /><circle cx="966" cy="34" r="7" />
+                <circle cx="34" cy="626" r="7" /><circle cx="500" cy="626" r="7" /><circle cx="966" cy="626" r="7" />
+              </g>
+
+              <!-- Static silkscreen bus trace underlay (canvas draws live active pulses & packets right on top) -->
+              <g id="mobo-static-traces" fill="none" stroke="var(--border)" stroke-width="2" opacity="0.55">
+                <!-- DDR5 CH-A -->
+                <path d="M 420 142 L 538 142" />
+                <path d="M 420 156 L 538 156" />
+                <!-- DDR5 CH-B daisy-chained neatly below CH-A -->
+                <path d="M 420 232 L 490 232 L 510 314 L 712 314 L 712 302" />
+                <path d="M 420 246 L 484 246 L 504 322 L 722 322 L 722 302" />
+                <!-- CPU Direct M.2_1 -->
+                <path d="M 312 288 L 312 330" stroke-width="2.5" />
+                <!-- CPU Direct PCIe x16 GPU (clears M.2_1 cleanly) -->
+                <path d="M 236 288 L 236 408" stroke-width="4" />
+                <!-- DMI 4.0 x8 CPU <-> PCH -->
+                <path d="M 420 270 L 606 270 L 626 426 L 686 426" stroke-width="4.5" />
+                <!-- PCH -> M.2_2 -->
+                <path d="M 686 492 L 656 492 L 656 557 L 632 557" stroke-width="2.5" />
+                <!-- PCH -> PCIe x4 slot -->
+                <path d="M 686 504 L 664 504 L 664 598 L 256 598 L 256 580" stroke-width="2" />
+                <!-- PCH -> SATA -->
+                <path d="M 854 458 L 888 458" stroke-width="2.5" />
+                <!-- PCH -> USB/Audio -->
+                <path d="M 772 522 L 772 560" stroke-width="2.5" />
+                <!-- PCH -> 2.5G NIC -->
+                <path d="M 686 480 L 610 480 L 598 504 L 158 504 L 138 484 L 138 348" stroke-width="2" />
+                <!-- NIC -> Rear I/O LAN -->
+                <path d="M 118 320 L 108 320 L 108 214" stroke-width="2" />
+              </g>
+
+              <!-- 8-Pin EPS 12V & VRM Heatsinks (clickable group) -->
+              <g data-mobo-node="vrm" class="mobo-hit">
+                <rect class="mobo-outline" x="124" y="26" width="80" height="28" rx="4" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="164" y="44" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">EPS 12V</text>
+
+                <rect class="mobo-outline" x="220" y="34" width="188" height="40" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <line x1="234" y1="45" x2="394" y2="45" stroke="var(--border)" stroke-width="1" />
+                <line x1="234" y1="54" x2="394" y2="54" stroke="var(--border)" stroke-width="1" />
+                <line x1="234" y1="63" x2="394" y2="63" stroke="var(--border)" stroke-width="1" />
+                <text id="mobo-vrm-label" x="314" y="59" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">VRM</text>
+
+                <rect class="mobo-outline" x="126" y="70" width="46" height="186" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="149" y="166" text-anchor="middle" transform="rotate(-90 149 166)" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">VRM HEATSINK</text>
+              </g>
+
+              <!-- 24-Pin ATX Power Connector -->
+              <g data-mobo-node="vrm" class="mobo-hit">
+                <rect class="mobo-outline" x="894" y="102" width="54" height="186" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="921" y="198" text-anchor="middle" transform="rotate(90 921 198)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">24-PIN ATX</text>
+              </g>
+
+              <!-- Rear I/O Shield -->
+              <g data-mobo-node="usb" class="mobo-hit">
+                <rect class="mobo-outline" x="24" y="54" width="84" height="208" rx="6" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="66" y="74" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">REAR I/O</text>
+                <rect x="34" y="88" width="64" height="26" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="105" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">DP/HDMI</text>
+                <rect x="34" y="122" width="64" height="32" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="142" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--warning)">USB 3.2</text>
+                <rect x="34" y="162" width="64" height="36" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="184" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--chart-2)">2.5G LAN</text>
+                <rect x="34" y="206" width="64" height="42" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <text x="66" y="231" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">AUDIO</text>
+              </g>
+
+              <!-- CPU Socket (LGA / AM5) -->
+              <g data-mobo-node="cpu" class="mobo-hit">
+                <rect class="mobo-outline" x="206" y="96" width="214" height="192" rx="10" fill="var(--background)" stroke="var(--border)" stroke-width="2" />
+                <text x="220" y="118" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--foreground)">CPU SOCKET</text>
+                <text id="mobo-cpu-pct" x="406" y="118" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--primary)">0%</text>
+                <!-- Live Core Die squares -->
+                <g id="mobo-core-dies">
+                  <rect x="222" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="268" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="314" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="360" y="130" width="40" height="32" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <rect x="222" y="168" width="178" height="24" rx="4" fill="var(--card)" stroke="var(--border)" />
+                  <text x="311" y="184" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--chart-2)">L1 / L2 / L3 CACHE</text>
+                </g>
+                <!-- Internal CPU sub-blocks: PCIe Root + IMC -->
+                <rect x="218" y="206" width="108" height="68" rx="5" fill="var(--card)" stroke="var(--border)" />
+                <text x="272" y="232" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--foreground)">PCIe Root</text>
+                <text x="272" y="252" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">20 Direct</text>
+
+                <rect x="334" y="206" width="74" height="68" rx="5" fill="var(--card)" stroke="var(--border)" />
+                <text x="371" y="232" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">IMC</text>
+                <text x="371" y="252" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">DDR5</text>
+              </g>
+
+              <!-- RAM Dual Channel: CH-A (A1/A2) -->
+              <text id="mobo-ddr-label" x="649" y="54" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">DUAL-CHANNEL DDR5 (128-bit)</text>
+              <g data-mobo-node="ram_a" class="mobo-hit">
+                <rect class="mobo-outline" x="538" y="68" width="96" height="234" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="1.8" />
+                <rect x="549" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <rect id="mobo-dimm-a2" x="593" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+                <text x="563" y="176" text-anchor="middle" transform="rotate(-90 563 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">A1</text>
+                <text x="607" y="176" text-anchor="middle" transform="rotate(-90 607 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-2)">A2 ★</text>
+                <text x="586" y="286" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--foreground)">CH-A 64b</text>
+              </g>
+
+              <!-- RAM Dual Channel: CH-B (B1/B2) -->
+              <g data-mobo-node="ram_b" class="mobo-hit">
+                <rect class="mobo-outline" x="664" y="68" width="96" height="234" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="1.8" />
+                <rect x="675" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--border)" />
+                <rect id="mobo-dimm-b2" x="719" y="84" width="28" height="178" rx="3" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+                <text x="689" y="176" text-anchor="middle" transform="rotate(-90 689 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">B1</text>
+                <text x="733" y="176" text-anchor="middle" transform="rotate(-90 733 176)" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-2)">B2 ★</text>
+                <text x="712" y="286" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--foreground)">CH-B 64b</text>
+              </g>
+              <text id="mobo-ram-pct" x="774" y="190" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-2)">38%</text>
+
+              <!-- Onboard 2.5GbE LAN Controller -->
+              <g data-mobo-node="nic" class="mobo-hit">
+                <rect class="mobo-outline" x="118" y="294" width="76" height="54" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="156" y="317" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="var(--chart-2)">NIC</text>
+                <text id="mobo-nic-val" x="156" y="335" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">2.5GbE</text>
+              </g>
+
+              <!-- M.2_1 Slot (CPU-Direct NVMe) -->
+              <g data-mobo-node="nvme1" class="mobo-hit">
+                <rect class="mobo-outline" x="268" y="330" width="230" height="48" rx="6" fill="var(--background)" stroke="var(--border)" stroke-width="1.8" />
+                <text x="282" y="359" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--success)">M.2_1 NVMe</text>
+                <text id="mobo-nvme1-val" x="484" y="359" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">CPU PCIe x4</text>
+              </g>
+
+              <!-- Primary PCIe x16 Slot (GPU, dynamic active lane pins) -->
+              <g data-mobo-node="gpu" class="mobo-hit">
+                <rect class="mobo-outline" x="150" y="408" width="442" height="74" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="2" />
+                <text id="mobo-gpu-name" x="166" y="432" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--chart-3)">PCIe SLOT 1 · GRAPHICS CARD</text>
+                <text id="mobo-gpu-val" x="576" y="432" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="var(--foreground)">0%</text>
+                <!-- 16 physical lane pins (JS lights up 8 for RTX 4060 Ti x8 or 16 for x16!) -->
+                <g id="mobo-pcie-lanes"></g>
+                <text id="mobo-gpu-sub" x="576" y="468" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">16 lanes</text>
+              </g>
+
+              <!-- PCH Chipset Heatsink -->
+              <g data-mobo-node="pch" class="mobo-hit">
+                <rect class="mobo-outline" x="686" y="394" width="168" height="128" rx="10" fill="var(--background)" stroke="var(--border)" stroke-width="2" />
+                <text x="770" y="432" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="var(--foreground)">PCH</text>
+                <text x="770" y="454" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">Chipset Hub</text>
+                <text x="770" y="484" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--primary)">DMI 4.0 x8</text>
+                <text x="770" y="504" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">Multiplexes I/O</text>
+              </g>
+
+              <!-- SATA 6Gbps Ports -->
+              <g data-mobo-node="sata" class="mobo-hit">
+                <rect class="mobo-outline" x="888" y="384" width="58" height="148" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="917" y="458" text-anchor="middle" transform="rotate(90 917 458)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">SATA 1–4</text>
+              </g>
+
+              <!-- Secondary PCIe x4 Slot (PCH-Routed) -->
+              <g data-mobo-node="pcie_slot" class="mobo-hit">
+                <rect class="mobo-outline" x="150" y="534" width="214" height="46" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="257" y="562" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--muted-foreground)">PCIe x4 Slot (PCH)</text>
+              </g>
+
+              <!-- M.2_2 Slot (PCH-Routed NVMe) -->
+              <g data-mobo-node="nvme2" class="mobo-hit">
+                <rect class="mobo-outline" x="396" y="534" width="236" height="46" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="514" y="562" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--success)">M.2_2 NVMe (PCH)</text>
+              </g>
+
+              <!-- USB / Audio / eSPI Front Headers -->
+              <g data-mobo-node="usb" class="mobo-hit">
+                <rect class="mobo-outline" x="676" y="560" width="230" height="48" rx="5" fill="var(--background)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="791" y="589" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="var(--warning)">USB 3.2 · HD Audio · IRQ</text>
+              </g>
+            </svg>
+            <canvas id="mobo-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+          </div>
+          </div>
+        </div>
+
+        <!-- Deep Dive ("Rabbit Hole") Silicon & Bus Protocol Labs -->
+        <div id="deep-view" class="hidden space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Deep Dive hardware layers">
+              <button type="button" data-deep-tab="cpu" class="deep-tab is-active px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">1. CPU Pipeline</button>
+              <button type="button" data-deep-tab="ddr5" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">2. DDR5 Timing</button>
+              <button type="button" data-deep-tab="pcie" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">3. PCIe Stack</button>
+              <button type="button" data-deep-tab="ring" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">4. DMA &amp; MSI-X</button>
+              <button type="button" data-deep-tab="gpu" class="deep-tab px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer font-medium">5. GPU Internals</button>
+            </div>
+            <div id="deep-actions" class="flex flex-wrap items-center gap-1.5"></div>
+          </div>
+
+          <div class="deep-scroll-wrap rounded-xl border border-[var(--border)] bg-[var(--background)]">
+          <div class="deep-canvas-wrap deep-stage-inner overflow-hidden">
+            <canvas id="deep-canvas" class="deep-canvas cursor-pointer" aria-label="Interactive silicon micro-architecture and bus protocol canvas"></canvas>
+          </div>
+          </div>
+
+          <div id="deep-caption" class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[var(--muted-foreground)] px-1">
+            <span>Click any stage or block on the canvas to inspect how it works under the hood.</span>
+            <span id="deep-readout">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Sidebar: Inspector + Live Event Trace -->
+      <aside class="xl:col-span-3 min-w-0 space-y-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <h2 id="insp-title" class="text-sm font-semibold leading-snug">How Your CPU Gets Jobs</h2>
+            <span id="insp-badge" class="text-xs font-mono px-1.5 py-0.5 rounded bus-badge-job shrink-0">OS</span>
+          </div>
+          <p id="insp-summary" class="text-xs text-[var(--muted-foreground)] leading-relaxed"></p>
+          <ul id="insp-bullets" class="space-y-1.5 text-xs text-[var(--foreground)] pl-4 list-disc"></ul>
+          <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border)] text-xs">
+            <div class="rounded bg-[var(--background)] border border-[var(--border)] p-2">
+              <div id="insp-m1-label" class="text-[var(--muted-foreground)]">Bus Link</div>
+              <div id="insp-m1" class="font-mono font-medium mt-0.5 break-words">—</div>
+            </div>
+            <div class="rounded bg-[var(--background)] border border-[var(--border)] p-2">
+              <div id="insp-m2-label" class="text-[var(--muted-foreground)]">Typical Latency</div>
+              <div id="insp-m2" class="font-mono font-medium mt-0.5 break-words">—</div>
+            </div>
+          </div>
+        </div>
+
+
+        <div id="this-device-panel" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">This Device (Browser)</h2>
+            <span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">Web APIs</span>
+          </div>
+          <div id="device-specs-grid" class="grid grid-cols-2 gap-1.5 text-xs">
+            <div class="rounded bg-[var(--background)] border border-[var(--border)] px-2 py-1.5 text-[var(--muted-foreground)]">Detecting device…</div>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] leading-snug">
+            Live CPU/GPU %, temps, and processes require the localhost-only agent on Windows 10/11 or Linux.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 flex flex-col">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <h2 class="text-sm font-semibold">Live Event Trace</h2>
+            <button id="btn-clear-log" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer" type="button">Clear</button>
+          </div>
+          <div id="trace-log" class="space-y-1.5 max-h-[340px] overflow-y-auto pr-1 text-xs"></div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Bottom concept cards -->
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3">
+        <div class="font-semibold mb-1 text-[var(--foreground)]">1. Why Cache Matters</div>
+        <p class="text-[var(--muted-foreground)]">CPU cores check tiny L1/L2/L3 caches first (~1–15 ns). Only a cache <span class="text-[var(--warning)] font-medium">miss</span> goes out over DDR5 to RAM (~60–100 ns).</p>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3">
+        <div class="font-semibold mb-1 text-[var(--foreground)]">2. What DMA Actually Does</div>
+        <p class="text-[var(--muted-foreground)]"><span class="text-[var(--success)] font-medium">Direct Memory Access</span> lets your SSD or Network Card pour bytes straight into RAM so the CPU can keep working on other apps.</p>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3">
+        <div class="font-semibold mb-1 text-[var(--foreground)]">3. How Hardware Gets Attention</div>
+        <p class="text-[var(--muted-foreground)]">I/O cards don’t wait to be polled every microsecond — they fire an <span class="text-[var(--warning)] font-medium">IRQ (Interrupt)</span> signal that tells a CPU core “data is ready!”</p>
+      </div>
+    </section>
+
+  </div>
+
+
+  <!-- Connect Local Agent Modal -->
+  <div id="connect-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="connect-title">
+    <div class="modal-card p-4 sm:p-5 space-y-3.5">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 id="connect-title" class="text-base font-semibold">Connect This PC (Localhost Only)</h2>
+          <p id="connect-status" class="text-xs text-[var(--muted-foreground)] mt-0.5">Checking local agent…</p>
+        </div>
+        <button id="connect-close" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Close</button>
+      </div>
+      <div id="connect-os-body"></div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs">
+        <a id="connect-open-local" href="http://127.0.0.1:8765/" class="px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-[var(--foreground)] no-underline">Open Local Direct (127.0.0.1:8765)</a>
+        <button id="connect-retry" type="button" class="px-3 py-1.5 rounded-md border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer hover:opacity-90">Retry Local Agent</button>
+      </div>
+      <p class="text-xs text-[var(--muted-foreground)]">
+        Privacy: 100% localhost-only. No telemetry, process names, or specs are ever sent to Cloudflare or external servers.
+      </p>
+    </div>
+  </div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

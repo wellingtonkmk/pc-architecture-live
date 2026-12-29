@@ -1,0 +1,130 @@
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .hw-card {
+    transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+  }
+  .hw-card:hover { border-color: var(--primary); }
+  .hw-card.is-selected {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 28%, transparent);
+  }
+  .hw-card.is-active-job  { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent); }
+  .hw-card.is-active-mem  { box-shadow: 0 0 0 1px color-mix(in srgb, var(--chart-2) 45%, transparent); }
+  .hw-card.is-active-draw { box-shadow: 0 0 0 1px color-mix(in srgb, var(--chart-3) 45%, transparent); }
+  .hw-card.is-active-dma  { box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 52%, transparent); }
+  .hw-card.is-active-irq  { box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 56%, transparent); }
+  .ram-cell, .shader-cell { transition: background-color 140ms ease; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .bus-badge-job  { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
+  .bus-badge-mem  { background: color-mix(in srgb, var(--chart-2) 16%, transparent); color: var(--chart-2); }
+  .bus-badge-draw { background: color-mix(in srgb, var(--chart-3) 18%, transparent); color: var(--chart-3); }
+  .bus-badge-dma  { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+  .bus-badge-irq  { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+  .bus-badge-err  { background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error); }
+  .dot-job  { background: var(--primary); }
+  .dot-mem  { background: var(--chart-2); }
+  .dot-draw { background: var(--chart-3); }
+  .dot-dma  { background: var(--success); }
+  .dot-irq  { background: var(--warning); }
+  .proc-pill { cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease; }
+  .proc-pill:hover { border-color: var(--primary); }
+  .proc-pill.is-picked {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary);
+  }
+  .mobo-aspect { position: relative; width: 100%; aspect-ratio: 1000 / 660; }
+  .mobo-hit { cursor: pointer; transition: opacity 150ms ease; }
+  .mobo-hit:hover .mobo-outline { stroke: var(--primary); stroke-width: 2.5; }
+  .mobo-hit.is-selected .mobo-outline { stroke: var(--primary); stroke-width: 3; }
+  .mobo-filter.is-active, .deep-tab.is-active {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+  }
+  .deep-canvas-wrap { position: relative; width: 100%; aspect-ratio: 960 / 540; }
+  .deep-canvas { display: block; width: 100%; height: 100%; }
+  .spark-canvas {
+    display: block;
+    width: 100%;
+    height: 22px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  .board-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 24px;
+    position: relative;
+    z-index: 2;
+    padding: 0 10px;
+  }
+  @media (min-width: 960px) {
+    .board-grid {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      column-gap: 28px;
+      row-gap: 36px;
+      align-items: stretch;
+      padding: 0;
+    }
+    .pos-scheduler { grid-column: 1 / 8; grid-row: 1; }
+    .pos-stats     { grid-column: 8 / 13; grid-row: 1; }
+    .pos-cpu       { grid-column: 1 / 8; grid-row: 2; }
+    .pos-ram       { grid-column: 8 / 13; grid-row: 2; }
+    .pos-bridge    { grid-column: 1 / 13; grid-row: 3; }
+    .pos-gpu       { grid-column: 1 / 6; grid-row: 4; }
+    .pos-io        { grid-column: 6 / 13; grid-row: 4; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hw-card, .ram-cell, .shader-cell, .proc-pill { transition: none; }
+  }
+
+/* ===== Mobile / Touch / PWA Responsive Polish (iPhone & Android) ===== */
+html, body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.mobo-scroll-wrap,
+.deep-scroll-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 767px) {
+  .mobo-stage-inner { min-width: 680px; }
+  .deep-stage-inner { min-width: 660px; }
+}
+@media (pointer: coarse) {
+  button, select, input[type="range"] { min-height: 36px; }
+  .mobo-filter, .deep-tab { padding-top: 0.4rem; padding-bottom: 0.4rem; }
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(2, 6, 23, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  backdrop-filter: blur(4px);
+}
+.modal-backdrop.hidden { display: none; }
+.modal-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+}

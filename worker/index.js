@@ -1,0 +1,51 @@
+// Thin Cloudflare Worker serving modular PWA Static Assets with security headers.
+// Zero user telemetry ever touches this Worker (strictly localhost-only collector design).
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    // Canonicalize www.idihome.net -> https://idihome.net
+    if (url.hostname === "www.idihome.net") {
+      url.hostname = "idihome.net";
+      return Response.redirect(url.toString(), 301);
+    }
+
+    if (url.pathname === "/api/ping") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          app: "pc-architecture-live",
+          mode: "localhost-only",
+          hint: "Run the Windows/Linux local agent on 127.0.0.1:8765 to stream your PC's own live metrics.",
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          },
+        }
+      );
+    }
+
+    const res = await env.ASSETS.fetch(request);
+    const headers = new Headers(res.headers);
+    headers.set("x-content-type-options", "nosniff");
+    headers.set("referrer-policy", "strict-origin-when-cross-origin");
+    headers.set("x-frame-options", "SAMEORIGIN");
+    headers.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+
+    if (url.pathname === "/sw.js" || url.pathname === "/" || url.pathname.endsWith(".html")) {
+      headers.set("cache-control", "no-cache");
+    } else if (url.pathname.startsWith("/icons/")) {
+      headers.set("cache-control", "public, max-age=86400");
+    }
+
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
+  },
+};
