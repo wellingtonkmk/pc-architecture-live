@@ -2,6 +2,9 @@ import { dom } from '../dom.js';
 import { esc } from '../helpers.js';
 
 const RELEASES_URL = 'https://github.com/wellingtonkmk/pc-architecture-live/releases';
+const DL_WIN_URL = `${RELEASES_URL}/latest/download/pc-architecture-agent.exe`;
+const DL_MAC_URL = `${RELEASES_URL}/latest/download/pc-architecture-agent-macos`;
+const DL_LINUX_URL = `${RELEASES_URL}/latest/download/pc-architecture-agent-linux`;
 const REPO_URL = 'https://github.com/wellingtonkmk/pc-architecture-live';
 
 let currentDevice = null;
@@ -54,7 +57,7 @@ export function updateConnectModalContent(statusText) {
           </p>
         </div>
         <p class="text-[var(--muted-foreground)]">
-          To see real live hardware telemetry, open <strong>pc.idihome.net</strong> on your <strong>Windows 10/11</strong> or <strong>Linux</strong> PC with the localhost-only agent running.
+          To see real live hardware telemetry, open <strong>pc.idihome.net</strong> on your <strong>Windows 10/11</strong>, <strong>macOS</strong>, or <strong>Linux</strong> computer with the localhost-only agent running.
         </p>
       </div>
     `;
@@ -62,38 +65,50 @@ export function updateConnectModalContent(statusText) {
   }
 
   const winBlock = `
-    <div class="rounded-lg border ${os === 'windows' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-1.5">
-      <div class="font-semibold text-[var(--foreground)]">Windows 10 / 11 (Zero telemetry leaves your PC)</div>
+    <div class="rounded-lg border ${os === 'windows' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-semibold text-[var(--foreground)]">Windows 10 / 11 (Zero telemetry leaves your PC)</div>
+        <a class="px-2.5 py-1 rounded border border-[var(--primary)] bg-[var(--card)] text-[var(--primary)] font-medium no-underline hover:opacity-90" href="${DL_WIN_URL}" target="_blank" rel="noopener">↓ Download .exe (9 MB)</a>
+      </div>
       <ol class="list-decimal pl-4 space-y-1 text-[var(--muted-foreground)]">
-        <li>Download <code>pc-architecture-agent.exe</code> from <a class="underline text-[var(--primary)]" href="${RELEASES_URL}" target="_blank" rel="noopener">GitHub Releases</a> (no Python needed) — or run <code>python win11_collector.py</code>.</li>
-        <li>Keep it running on <code>127.0.0.1:8765</code> (localhost only).</li>
+        <li>Download <a class="underline text-[var(--primary)]" href="${DL_WIN_URL}" target="_blank" rel="noopener">pc-architecture-agent.exe</a> (no Python needed) — or run <code>python win11_collector.py</code> from <a class="underline text-[var(--primary)]" href="${REPO_URL}" target="_blank" rel="noopener">source</a>.</li>
+        <li>Keep it running on <code>127.0.0.1:8765</code> (localhost only — reads <code>pynvml</code>/<code>nvidia-smi</code>/<code>typeperf</code>, LHM/HWiNFO64, optional PresentMon).</li>
         <li>Click <strong>Retry Local Agent</strong> below (Chrome/Edge), or <strong>Open Local Direct</strong> (Firefox/Safari).</li>
       </ol>
+      <div class="rounded border border-[var(--warning)] bg-[var(--card)] px-2.5 py-2 text-[var(--muted-foreground)]">
+        <strong class="text-[var(--foreground)]">First-time Windows SmartScreen warning:</strong> Because the standalone <code>.exe</code> is not code-signed yet, Windows shows <em>&ldquo;Windows protected your PC&rdquo;</em> on first launch. Click <strong>More info → Run anyway</strong> once to allow it — or run the readable Python script (<code>start_visualizer.bat</code> / <code>python win11_collector.py</code>) instead.
+      </div>
     </div>
   `;
   const macBlock = `
-    <div class="rounded-lg border ${os === 'macos' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-1.5">
-      <div class="font-semibold text-[var(--foreground)]">macOS (Apple Silicon &amp; Intel — zero sudo)</div>
+    <div class="rounded-lg border ${os === 'macos' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-semibold text-[var(--foreground)]">macOS (Apple Silicon &amp; Intel — zero sudo)</div>
+        <a class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium no-underline hover:border-[var(--primary)]" href="${DL_MAC_URL}" target="_blank" rel="noopener">↓ Download macOS (8 MB)</a>
+      </div>
       <ol class="list-decimal pl-4 space-y-1 text-[var(--muted-foreground)]">
-        <li>Download <code>pc-architecture-agent-macos</code> from <a class="underline text-[var(--primary)]" href="${RELEASES_URL}" target="_blank" rel="noopener">GitHub Releases</a>, run <code>chmod +x pc-architecture-agent-macos &amp;&amp; ./pc-architecture-agent-macos</code> (or run <code>python3 win11_collector.py</code>).</li>
+        <li>Download <a class="underline text-[var(--primary)]" href="${DL_MAC_URL}" target="_blank" rel="noopener">pc-architecture-agent-macos</a>, then run <code>chmod +x pc-architecture-agent-macos &amp;&amp; ./pc-architecture-agent-macos</code> (or run <code>python3 win11_collector.py</code>).</li>
         <li>Reads CPU/RAM/Disk/Net via <code>psutil</code>, specs via <code>system_profiler</code>, and GPU load via <code>ioreg IOAccelerator</code>.</li>
-        <li>On Safari, use <strong>Open Local Direct (127.0.0.1:8765)</strong> to avoid HTTPS→HTTP loopback blocking.</li>
+        <li>If Gatekeeper blocks the unsigned binary: run <code>xattr -d com.apple.quarantine pc-architecture-agent-macos</code> once. On Safari, use <strong>Open Local Direct (127.0.0.1:8765)</strong>.</li>
       </ol>
     </div>
   `;
   const linuxBlock = `
-    <div class="rounded-lg border ${os === 'linux' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-1.5">
-      <div class="font-semibold text-[var(--foreground)]">Linux (NVIDIA / AMD / Intel + hwmon)</div>
+    <div class="rounded-lg border ${os === 'linux' ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--background)] p-3 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-semibold text-[var(--foreground)]">Linux (NVIDIA / AMD / Intel + hwmon)</div>
+        <a class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium no-underline hover:border-[var(--primary)]" href="${DL_LINUX_URL}" target="_blank" rel="noopener">↓ Download Linux (22 MB)</a>
+      </div>
       <pre class="rounded bg-[var(--card)] border border-[var(--border)] p-2 font-mono overflow-x-auto text-[var(--foreground)]">git clone ${REPO_URL}.git
 cd pc-architecture-live
 python3 -m pip install psutil
 python3 win11_collector.py</pre>
-      <p class="text-[var(--muted-foreground)]">Or download standalone <code>pc-architecture-agent-linux</code> from <a class="underline text-[var(--primary)]" href="${RELEASES_URL}" target="_blank" rel="noopener">GitHub Releases</a>. Reads <code>pynvml</code>/<code>nvidia-smi</code>, <code>/sys/class/drm</code>, and <code>/sys/class/hwmon</code> — zero root needed.</p>
+      <p class="text-[var(--muted-foreground)]">Or run <a class="underline text-[var(--primary)]" href="${DL_LINUX_URL}" target="_blank" rel="noopener">pc-architecture-agent-linux</a> directly (<code>chmod +x</code>). Reads <code>pynvml</code>/<code>nvidia-smi</code>, <code>/sys/class/drm</code>, and <code>/sys/class/hwmon</code> — zero root needed.</p>
     </div>
   `;
 
   const ordered = os === 'macos' ? macBlock + winBlock + linuxBlock : (os === 'linux' ? linuxBlock + winBlock + macBlock : winBlock + macBlock + linuxBlock);
-  dom.connectOsBody.innerHTML = `<div class="space-y-2.5 text-xs leading-relaxed">${ordered}</div>`;
+  dom.connectOsBody.innerHTML = `<div class="space-y-2.5 text-xs leading-relaxed">${ordered}<div class="text-[var(--muted-foreground)] text-center"><a class="underline hover:text-[var(--foreground)]" href="${RELEASES_URL}" target="_blank" rel="noopener">View all releases &amp; checksums on GitHub</a> (private repo requires GitHub sign-in).</div></div>`;
 }
 
 export function openConnectModal(statusText) {

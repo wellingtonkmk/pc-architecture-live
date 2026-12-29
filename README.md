@@ -15,13 +15,17 @@ Open **`https://pc.idihome.net`** on Windows, Linux, macOS, iPhone, or Android:
 - On a **Windows 10/11, Linux, or macOS computer** running the local agent on `127.0.0.1:8765`, clicking **Connect Local Agent** (or refreshing in Chrome/Edge) streams **that machine's own live metrics** straight over localhost (CORS + Private Network Access enabled — **zero cloud relay**). For Firefox/Safari, click **Open Local Direct (`http://127.0.0.1:8765/`)**.
 
 ### Standalone Agent Binaries (No Python Required)
-Built automatically by `.github/workflows/release-agent.yml` on `v*` tag pushes or manual dispatch (**GitHub Releases**):
+Built automatically by `.github/workflows/release-agent.yml` on `v*` tag pushes or manual dispatch (**[GitHub Releases](https://github.com/wellingtonkmk/pc-architecture-live/releases/latest)** — sign in to GitHub while the repository is private):
 
-| OS | Binary | How to run |
-|---|---|---|
-| **Windows 10 / 11** | `pc-architecture-agent.exe` | Double-click or run from terminal |
-| **Linux** | `pc-architecture-agent-linux` | `chmod +x pc-architecture-agent-linux && ./pc-architecture-agent-linux` |
-| **macOS** (Apple Silicon / Intel) | `pc-architecture-agent-macos` | `chmod +x pc-architecture-agent-macos && ./pc-architecture-agent-macos` |
+| OS | Direct Download (`latest`) | Size | How to run |
+|---|---|---|---|
+| **Windows 10 / 11** | [`pc-architecture-agent.exe`](https://github.com/wellingtonkmk/pc-architecture-live/releases/latest/download/pc-architecture-agent.exe) | ~9 MB | Double-click or run from terminal |
+| **Linux** | [`pc-architecture-agent-linux`](https://github.com/wellingtonkmk/pc-architecture-live/releases/latest/download/pc-architecture-agent-linux) | ~22 MB | `chmod +x pc-architecture-agent-linux && ./pc-architecture-agent-linux` |
+| **macOS** *(Apple Silicon / Intel)* | [`pc-architecture-agent-macos`](https://github.com/wellingtonkmk/pc-architecture-live/releases/latest/download/pc-architecture-agent-macos) | ~8 MB | `chmod +x pc-architecture-agent-macos && ./pc-architecture-agent-macos` |
+
+> **First-run OS warnings (unsigned binaries):**
+> - **Windows SmartScreen:** Shows *"Windows protected your PC"* on first launch because `pc-architecture-agent.exe` is an unsigned PyInstaller build (no paid Authenticode certificate yet). Click **More info → Run anyway** once — or run the readable Python script (`start_visualizer.bat` / `python win11_collector.py`) instead.
+> - **macOS Gatekeeper:** If blocked, run `xattr -d com.apple.quarantine pc-architecture-agent-macos` once (or right-click → **Open**).
 
 ### Running from Source (Python)
 **Windows 10 / 11** (or double-click `start_visualizer.bat`):
